@@ -54,7 +54,7 @@ const DAILY_MODS = [
 ];
 
 const BOSSES = {
-  queen:    { name: 'BROOD QUEEN',    sprite: 'boss_queen',    hp: 7000,   size: 330, r: 120, credit: 400,  color: '#ff2f78' },
+  queen:    { name: 'BROOD QUEEN',    sprite: 'boss_queen',    hp: 5500,   size: 330, r: 120, credit: 400,  color: '#ff2f78' },
   colossus: { name: 'SIEGE COLOSSUS', sprite: 'boss_colossus', hp: 26000,  size: 330, r: 125, credit: 900,  color: '#ff8a1c' },
   overmind: { name: 'THE OVERMIND',   sprite: 'boss_overmind', hp: 62000,  size: 350, r: 130, credit: 2000, color: '#b04dff' },
   // sectors IV-VI: three phases (at 2/3 and 1/3 hp) and a weak point that takes triple damage
@@ -73,6 +73,13 @@ const SECTORS = [
   { name: 'CRYO DEPTHS', sub: 'Sector IV', bg: 'bg_cryo',  tint: 'rgba(2,10,22,0.5)',  accent: '#7fe0ff', boss: 'matriarch' },
   { name: 'THE FOUNDRY', sub: 'Sector V',  bg: 'bg_foundry', tint: 'rgba(20,6,2,0.5)', accent: '#ff6a20', boss: 'titan' },
   { name: 'VOID SPIRE', sub: 'Sector VI',  bg: 'bg_void',  tint: 'rgba(2,14,12,0.55)', accent: '#40ffb0', boss: 'devourer' },
+];
+
+// difficulty setting: enemy and boss health, troopers lost per hit, credits earned
+const DIFFICULTIES = [
+  { id: 'recruit', name: 'RECRUIT', desc: 'Weaker swarm, for a relaxed run',      hp: 0.7, loss: 0.8,  credits: 0.85, color: '#5aff8a' },
+  { id: 'normal',  name: 'NORMAL',  desc: 'The intended challenge',               hp: 1,   loss: 1,    credits: 1,    color: '#24dcff' },
+  { id: 'veteran', name: 'VETERAN', desc: 'Tougher swarm, harder hits, +25% credits', hp: 1.4, loss: 1.25, credits: 1.25, color: '#ff6a3a' },
 ];
 
 const UPGRADES = [
@@ -141,7 +148,7 @@ function makeLevel(n, seed) {
   const ri = (a, b) => a + Math.floor(rng() * (b - a + 1));
   const sector = Math.floor((n - 1) / 5);
   const boss = n % 5 === 0;
-  const d = 1 + (n - 1) * 0.32;           // difficulty
+  const d = 1 + (n - 1) * 0.33;           // difficulty
   const length = boss ? 3000 + n * 60 : 4200 + n * 200;
   const ev = [];
   const kinds = ['skitter'];
@@ -152,35 +159,54 @@ function makeLevel(n, seed) {
   if (n >= 6) kinds.push('brute');
   if (n >= 8) kinds.push('shellback');
 
-  const goodAdd = () => ({ op: 'add', v: ri(3, 6) + Math.floor(n * 1.6) });
-  const goodMul = () => ({ op: 'mul', v: pick(n < 8 ? [2] : [2, 2, 3]) });
-  const badAdd = () => ({ op: 'add', v: -(ri(4, 9) + Math.floor(n * 2.2)) });
+  const goodAdd = (k = 1) => ({ op: 'add', v: Math.round((ri(3, 6) + (n < 6 ? 4 : 0) + n * 1.4) * k) });
+  const goodMul = () => ({ op: 'mul', v: n >= 12 && rng() < 0.5 ? 1.5 : 2 });
+  const badAdd = () => ({ op: 'add', v: -(ri(5, 9) + Math.floor(n * 2.1)) });
   const badMul = () => ({ op: 'mul', v: 0.5 });
   const perkGate = () => ({ op: 'perk', v: 0, perk: pick(PERK_IDS) });
+  // special gates (see takeGate in game.js)
+  const mystery = () => {
+    const r = rng();
+    const hidden = r < 0.22 ? { op: 'mul', v: n >= 12 ? 2 : 3 } : r < 0.4 ? { op: 'add', v: Math.round((8 + n * 2.4)) } : r < 0.58 ? perkGate()
+      : r < 0.66 ? { op: 'weapon', v: 1 } : r < 0.84 ? badMul() : { op: 'add', v: -Math.round(10 + n * 3) };
+    return { op: 'mystery', v: 0, hidden };
+  };
+  const sacrifice = () => ({ op: 'sac', v: 0.4, reward: pick(['perks2', 'weapon2', 'elite']) });
+  const power = (early) => {
+    const opts = ['perk', 'perk', 'weapon', 'od'];
+    if (!early) opts.push('strike', 'bounty');
+    const k = pick(opts);
+    return k === 'perk' ? perkGate() : { op: k, v: k === 'od' ? 10 : 1 };
+  };
+  const troops = () => n >= 4 && rng() < 0.3 ? goodMul() : goodAdd(1.4);
+  // every row is a real choice between two (or three) different kinds of reward
   const gateRow = (at, first, safe) => {
     let pair;
-    if (first) pair = [goodAdd(), rng() < 0.5 ? goodMul() : goodAdd()];
+    if (first) pair = n === 1 ? [goodAdd(1.6), goodMul()] : [troops(), power(true)];
     else {
       const r = rng();
-      if (r < 0.35) pair = [goodAdd(), badAdd()];
-      else if (r < 0.5) pair = [goodMul(), badAdd()];
-      else if (r < 0.6) pair = [goodAdd(), goodMul()];
-      else if (r < 0.85) pair = safe ? [goodAdd(), badMul()] : [badAdd(), badMul()];  // shoot one into the positive
-      else pair = [goodAdd(), badMul()];
-      // trade-off: a run perk instead of troopers
-      if (n >= 3 && rng() < 0.22) pair = [goodAdd(), perkGate()];
+      if (n >= 7 && r < 0.18) pair = [troops(), power(), rng() < 0.5 ? mystery() : sacrifice()];   // three lanes
+      else if (r < 0.32) pair = [troops(), power(n < 4)];                                   // squad or power
+      else if (r < 0.5) pair = safe ? [goodAdd(), badMul()] : [badAdd(), badMul()];         // trap: shoot one into the positive
+      else if (r < 0.62) pair = [goodAdd(0.6), badMul()];                                   // small sure thing, or charge the ÷2
+      else if (r < 0.76 && n >= 2) pair = [goodAdd(), mystery()];                           // safe or gamble
+      else if (r < 0.88 && n >= 3) pair = [goodAdd(), sacrifice()];                         // pay troopers for power
+      else pair = [goodMul(), badAdd()];
     }
-    if (rng() < 0.5) pair.reverse();
-    // moving gates: the two sides swap every `swap` seconds
-    const swap = !first && n >= 4 && pair[0].op !== 'perk' && pair[1].op !== 'perk' && rng() < 0.3 ? 1.4 + rng() * 0.8 : 0;
+    for (let i = pair.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [pair[i], pair[j]] = [pair[j], pair[i]]; }
+    // moving gates: the two sides swap every `swap` seconds (numbers only)
+    const swap = !first && n >= 4 && pair.length === 2 && pair.every(g => g.op === 'add' || g.op === 'mul') && rng() < 0.35 ? 1.3 + rng() * 0.8 : 0;
     ev.push({ at, type: 'gates', gates: pair, swap });
   };
   const wave = (at, size, force) => {
     let kind = force || pick(kinds);
-    if (kind === 'brute' && at < length * 0.4) kind = 'crawler';
-    const big = { brute: 0.25, shellback: 0.32, crawler: 0.45, broodsac: 0.45, spitter: 0.6, dart: 0.8 }[kind] || 1;
+    if (kind === 'brute' && at < length * 0.4) kind = 'spitter';
+    const big = { brute: 0.25, shellback: 0.22, crawler: 0.45, broodsac: 0.45, spitter: 0.6, dart: 0.8 }[kind] || 1;
     const cols = Math.max(2, Math.min(9, Math.round((3 + size * 2.2 + d * 1.2) * big)));
-    const rows = Math.max(1, Math.min(12, Math.round((2 + size * 1.8 + d * 1.1) * big)));
+    let rows = Math.max(1, Math.min(12, Math.round((2 + size * 1.8 + d * 1.1) * big)));
+    // heavy kinds: keep a single wave from turning into a wall
+    const most = { broodsac: 32, spitter: 42, crawler: 36, shellback: 16, brute: 10 }[kind];
+    while (most && rows > 1 && rows * cols > most) rows--;
     const sp = ENEMIES[kind].size * 0.78;
     const width = (cols - 1) * sp;
     const x0 = 40 + ENEMIES[kind].size / 2 + rng() * Math.max(0, W - 80 - ENEMIES[kind].size - width);
@@ -237,11 +263,11 @@ function makeLevel(n, seed) {
   if (!perkDone || boss) ev.push({ at: length - 120, type: 'perk' });
   ev.sort((a, b) => a.at - b.at);
   return {
-    n, sector, boss: boss ? SECTORS[sector].boss : null, length, events: ev, hpMult: Math.pow(d, 1.45) * Math.pow(1.11, Math.max(0, n - 15 - (boss ? 2 : 0))),   // steeper past sector III: the squad caps at 600
-    stars: [Math.round(10 + n * 6), Math.round(40 + n * 20)],
+    n, sector, boss: boss ? SECTORS[sector].boss : null, length, events: ev, hpMult: Math.pow(d, 1.6) * (boss ? 1 : Math.pow(1.04, Math.max(0, n - 15))),   // regular levels steepen past sector III, where squads get big
+    stars: [Math.round(10 + n * 6), Math.min(560, Math.round(40 + n * 20))],
   };
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { W, H, SQUAD_Y, MAX_SQUAD, MAX_SHOWN, MAX_FIRING, WEAPONS, ENEMIES, PERKS, PERK_IDS, DAILY_MODS, BOSSES, SECTORS, UPGRADES, UPGRADE_TIERS, UPGRADE_TIER, CLASSES, SKINS, upgradeCost, makeLevel, LEVEL_COUNT, mulberry32 };
+  module.exports = { DIFFICULTIES, W, H, SQUAD_Y, MAX_SQUAD, MAX_SHOWN, MAX_FIRING, WEAPONS, ENEMIES, PERKS, PERK_IDS, DAILY_MODS, BOSSES, SECTORS, UPGRADES, UPGRADE_TIERS, UPGRADE_TIER, CLASSES, SKINS, upgradeCost, makeLevel, LEVEL_COUNT, mulberry32 };
 }

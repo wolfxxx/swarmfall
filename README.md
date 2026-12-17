@@ -15,7 +15,7 @@ python -m http.server 8642
 
 then open <http://127.0.0.1:8642/>. Controls: drag (touch or mouse), or `←/→` / `A/D`. `P`/`Esc` pause, `M` mute.
 
-**Settings** (title screen or pause menu): music and sound volume, commander voice, screen shake, damage numbers,
+**Settings** (title screen or pause menu): difficulty (Recruit / Normal / Veteran), music and sound volume, commander voice, screen shake, damage numbers,
 and Reset All Progress.
 
 ### Install / offline
@@ -55,6 +55,14 @@ The site is static. Publish **only** `index.html`, `manifest.webmanifest`, `sw.j
   Heavy Rounds, Piercing, Field Medic, Gun Drones, Aegis, Gate Hack, Shrapnel. Gold **perk gates** offer a perk
   instead of troopers. Perks stack and last for the level.
 - **Moving gates** (from level 4): the two sides swap every second or two — watch the timer bar.
+- **Special gates** — every gate row is a real choice between different kinds of reward:
+  - **WEAPON UP** jumps to the next weapon.
+  - **OVERDRIVE** doubles the fire rate for 10 s.
+  - **ORBITAL STRIKE** wipes every enemy on screen.
+  - **BOUNTY** doubles credits for the rest of the level.
+  - **?** is a mystery gate: shoot it to scan what it hides (×3, a perk… or a trap).
+  - **SACRIFICE** costs 40% of the squad for two perks, two weapon tiers or an Elite squad (×2.5 damage). Shooting it lowers the price.
+  - From level 7, some rows have three lanes.
 - **Meta progression** (saved in localStorage), all in the Armory:
   - **Upgrade tree**: Basic Training (Recruits, Firepower, Cadence), Field Tech after Sector I (Gate Hacker,
     Drop Barrier, Arsenal), Advanced Tech after Sector III (Boss Optics, Salvage Crews, Veterans, Supply Lines).

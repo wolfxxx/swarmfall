@@ -10,7 +10,7 @@ let view = { s: 1, ox: 0, oy: 0, dpr: 1 };
 
 function freshSave() {
   return { credits: 0, unlocked: 1, stars: {}, best: {}, muted: false, swarmBest: 0, daily: { day: 0, best: 0 }, squad: 'rifle', owned: ['rifle'], skin: 'standard',
-    settings: { music: 0.8, sfx: 1, voice: true, shake: true, dmgNumbers: true }, upg: Object.fromEntries(UPGRADES.map(u => [u.id, 0])) };
+    settings: { difficulty: 'normal', music: 0.8, sfx: 1, voice: true, shake: true, dmgNumbers: true }, upg: Object.fromEntries(UPGRADES.map(u => [u.id, 0])) };
 }
 function loadSave() {
   try {
@@ -385,30 +385,36 @@ function applySettings() { Sfx.setVolumes(save.settings.music, save.settings.sfx
 function drawSettings() {
   ctx.fillStyle = '#05080f'; ctx.fillRect(0, 0, W, H);
   const bg = Assets.img.bg_deck; ctx.globalAlpha = 0.15; ctx.drawImage(bg, 0, 0, W, W * 2); ctx.globalAlpha = 1;
-  text('SETTINGS', W / 2, 70, 38, '#fff', 'center', 900);
+  text('SETTINGS', W / 2, 58, 38, '#fff', 'center', 900);
   const st = save.settings;
   const slider = (label, key, y) => {
-    panel(30, y, W - 60, 96, '#24dcff', 0.85);
-    text(label, 56, y + 30, 20, '#fff', 'left', 900);
+    panel(30, y, W - 60, 88, '#24dcff', 0.85);
+    text(label, 56, y + 28, 20, '#fff', 'left', 900);
     const v = st[key], bx = 56, bw = W - 112 - 140;
-    ctx.fillStyle = 'rgba(60,70,90,0.8)'; ctx.fillRect(bx, y + 60, bw, 12);
-    ctx.fillStyle = '#24dcff'; ctx.fillRect(bx, y + 60, bw * v, 12);
-    text(Math.round(v * 100) + '%', bx + bw + 8, y + 66, 16, '#9fd8ff', 'left', 800);
-    button('\u2212', W - 150, y + 22, 52, 52, () => { st[key] = Math.max(0, Math.round((v - 0.1) * 10) / 10); applySettings(); }, { size: 26 });
-    button('+', W - 90, y + 22, 52, 52, () => { st[key] = Math.min(1, Math.round((v + 0.1) * 10) / 10); applySettings(); Sfx.play('click'); }, { size: 26 });
+    ctx.fillStyle = 'rgba(60,70,90,0.8)'; ctx.fillRect(bx, y + 56, bw, 12);
+    ctx.fillStyle = '#24dcff'; ctx.fillRect(bx, y + 56, bw * v, 12);
+    text(Math.round(v * 100) + '%', bx + bw + 8, y + 62, 16, '#9fd8ff', 'left', 800);
+    button('\u2212', W - 150, y + 18, 52, 52, () => { st[key] = Math.max(0, Math.round((v - 0.1) * 10) / 10); applySettings(); }, { size: 26 });
+    button('+', W - 90, y + 18, 52, 52, () => { st[key] = Math.min(1, Math.round((v + 0.1) * 10) / 10); applySettings(); Sfx.play('click'); }, { size: 26 });
   };
   const toggle = (label, desc, key, y) => {
-    panel(30, y, W - 60, 86, '#24dcff', 0.85);
-    text(label, 56, y + 30, 20, '#fff', 'left', 900);
-    text(desc, 56, y + 58, 14, '#9fc4dc', 'left', 600);
-    button(st[key] ? 'ON' : 'OFF', W - 150, y + 18, 112, 50, () => { st[key] = !st[key]; applySettings(); }, { size: 20, color: st[key] ? '#5aff8a' : '#7a8aa0' });
+    panel(30, y, W - 60, 76, '#24dcff', 0.85);
+    text(label, 56, y + 27, 20, '#fff', 'left', 900);
+    text(desc, 56, y + 53, 14, '#9fc4dc', 'left', 600);
+    button(st[key] ? 'ON' : 'OFF', W - 150, y + 13, 112, 50, () => { st[key] = !st[key]; applySettings(); }, { size: 20, color: st[key] ? '#5aff8a' : '#7a8aa0' });
   };
-  slider('MUSIC VOLUME', 'music', 120);
-  slider('SOUND EFFECTS', 'sfx', 228);
-  toggle('COMMANDER VOICE', 'Radio call-outs during missions', 'voice', 336);
-  toggle('SCREEN SHAKE', 'Camera shake on hits and explosions', 'shake', 430);
-  toggle('DAMAGE NUMBERS', 'Floating numbers on big enemies and bosses', 'dmgNumbers', 524);
-  button(save.muted ? '\u266A SOUND OFF' : '\u266A SOUND ON', 30, 626, W - 60, 52, toggleMute, { size: 20, color: '#7a8aa0' });
+  // difficulty: tap to cycle (takes effect from the next mission)
+  const di = Math.max(0, DIFFICULTIES.findIndex(d => d.id === st.difficulty)), D = DIFFICULTIES[di < 0 ? 1 : di];
+  panel(30, 92, W - 60, 88, D.color, 0.85);
+  text('DIFFICULTY', 56, 120, 20, '#fff', 'left', 900);
+  text(D.desc, 56, 152, 13, '#9fc4dc', 'left', 600);
+  button(D.name, W - 190, 112, 152, 50, () => { st.difficulty = DIFFICULTIES[(di + 1) % DIFFICULTIES.length].id; applySettings(); }, { size: 18, color: D.color });
+  slider('MUSIC VOLUME', 'music', 190);
+  slider('SOUND EFFECTS', 'sfx', 286);
+  toggle('COMMANDER VOICE', 'Radio call-outs during missions', 'voice', 382);
+  toggle('SCREEN SHAKE', 'Camera shake on hits and explosions', 'shake', 464);
+  toggle('DAMAGE NUMBERS', 'Floating numbers on big enemies and bosses', 'dmgNumbers', 546);
+  button(save.muted ? '\u266A SOUND OFF' : '\u266A SOUND ON', 30, 634, W - 60, 52, toggleMute, { size: 20, color: '#7a8aa0' });
   text('Keys: \u2190 \u2192 / A D steer  \u2022  P / Esc pause  \u2022  M mute  \u2022  1 2 3 pick perk', W / 2, 706, 13, '#789', 'center', 600);
   button('RESET ALL PROGRESS', 90, 730, W - 180, 46, () => {
     if (app.confirmReset && app.t - app.confirmReset < 3) { const keep = save.settings; save = freshSave(); save.settings = keep; persist(); app.confirmReset = 0; app.toast = { s: 'Progress reset', t: 1.2 }; }
@@ -534,6 +540,18 @@ function drawHud(g) {
     ctx.fillStyle = 'rgba(6,14,26,0.8)'; ctx.strokeStyle = P.color; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.roundRect(px, 64, tw, 18, 9); ctx.fill(); ctx.stroke();
     text(label, px + tw / 2, 73.5, 11, P.color, 'center', 800, false);
+    px += tw + 5;
+  }
+  const B = g.buffs || {};
+  const chips = [];
+  if (B.od > 0) chips.push(['OVERDRIVE ' + Math.ceil(B.od) + 's', '#ff70b0']);
+  if (B.elite) chips.push(['ELITE' + (B.elite > 1 ? ' ×' + B.elite : ''), '#ffb040']);
+  if (B.bounty) chips.push(['BOUNTY' + (B.bounty > 1 ? ' ×' + B.bounty : ''), '#80ff80']);
+  for (const [label, c] of chips) {
+    ctx.font = `800 11px ${FONT}`; const tw = ctx.measureText(label).width + 14;
+    ctx.fillStyle = 'rgba(26,8,20,0.85)'; ctx.strokeStyle = c; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(px, 64, tw, 18, 9); ctx.fill(); ctx.stroke();
+    text(label, px + tw / 2, 73.5, 11, c, 'center', 800, false);
     px += tw + 5;
   }
   const bx = 120, bw = W - 240;

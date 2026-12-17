@@ -7,16 +7,41 @@ const _vo = (n, prio) => { if (typeof Sfx !== 'undefined' && Sfx.voice) Sfx.voic
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 
+const SAC_REWARD = { perks2: '2 RANDOM PERKS', weapon2: 'WEAPON +2', elite: 'ELITE: ×2.5 DMG' };
 function gateLabel(g) {
-  if (g.op === 'perk') return PERKS[g.perk].name;
+  switch (g.op) {
+    case 'perk': return PERKS[g.perk].name;
+    case 'weapon': return 'WEAPON UP';
+    case 'mystery': return '?';
+    case 'sac': return SAC_REWARD[g.reward];
+    case 'od': return 'OVERDRIVE';
+    case 'strike': return 'ORBITAL STRIKE';
+    case 'bounty': return 'BOUNTY';
+  }
   if (g.op === 'add') { const v = Math.round(g.v); return v >= 0 ? '+' + v : '−' + (-v); }
   const f = g.v >= 1 ? g.v : 1 / g.v;
   const s = Math.abs(f - Math.round(f)) < 0.05 ? String(Math.round(f)) : f.toFixed(1);
   return (g.v >= 1 ? '×' : '÷') + s;
 }
-function gateGood(g) { return g.op === 'perk' || (g.op === 'add' ? g.v >= 0 : g.v >= 1); }
+// small caption above the label of a special gate
+function gateTag(g) {
+  switch (g.op) {
+    case 'perk': return 'PERK';
+    case 'weapon': return 'NEXT WEAPON';
+    case 'mystery': return 'SHOOT TO SCAN';
+    case 'sac': return 'SACRIFICE ' + Math.round(g.v * 100) + '% \u2192';
+    case 'od': return '2× FIRE RATE ' + g.v + 's';
+    case 'strike': return 'CLEAR THE FIELD';
+    case 'bounty': return '2× CREDITS THIS LEVEL';
+  }
+  return null;
+}
+const GATE_COLORS = { perk: [255, 200, 60], weapon: [255, 150, 40], mystery: [190, 90, 255], sac: [255, 120, 40], od: [255, 90, 160], strike: [255, 70, 40], bounty: [120, 255, 120] };
+function gateNumeric(g) { return g.op === 'add' || g.op === 'mul'; }
+function gateGood(g) { return !gateNumeric(g) || (g.op === 'add' ? g.v >= 0 : g.v >= 1); }
 function gateApply(g, n) {
-  if (g.op === 'perk') return n;
+  if (g.op === 'sac') return n - Math.ceil(n * g.v);
+  if (!gateNumeric(g)) return n;
   if (g.op === 'add') return n + Math.round(g.v);
   return g.v >= 1 ? Math.round(n * g.v) : Math.ceil(n * g.v);
 }
@@ -43,6 +68,8 @@ class Game {
     this.bossMult = 1 + 0.1 * lv('optics');
     this.creditMult = 1 + 0.08 * lv('salvage');
     this.lossMult = 1 - 0.04 * lv('veterans');
+    this.diff = DIFFICULTIES.find(d => d.id === (save.settings && save.settings.difficulty)) || DIFFICULTIES[1];
+    this.L.hpMult *= this.diff.hp; this.lossMult *= this.diff.loss; this.creditMult *= this.diff.credits;
     this.startPerks = cls.perks.slice();
     for (let k = 0; k < lv('supply'); k++) this.startPerks.push(null);   // null = random perk
     this.shield = 1 + 2 * u.barrier;
@@ -56,6 +83,7 @@ class Game {
     this.lost = 0; this.peak = this.N; this.anim = 0; this.banner = null;
     this.hitStop = 0; this.muzzle = []; this.muzzleT = 0; this.flyers = [];
     this.perks = {}; this.pierceBonus = 0; this.medicT = 0; this.aegisT = 0; this.choice = null; this.burrows = [];
+    this.buffs = {};   // gate effects: od (overdrive seconds left), elite, bounty
     // first-play hints (levels 1-2 until they have been cleared once)
     this.hints = !this.endless && levelN <= 2 && !(save.stars && save.stars[levelN] > 0) ? { steer: 0, gate: 0, pod: 0, shown: {} } : null;
     this.hint = null;
@@ -103,7 +131,7 @@ class Game {
     this.evIdx = 0;
     E.end = offset + cut; E.boss = C.boss;
     // the squad and weapon carry over between waves, so enemies also toughen every wave
-    this.L.n = nEff; this.L.hpMult = C.hpMult * Math.pow(1.65, k) * Math.pow(1.18, over) * (this.mod && this.mod.id === 'surge' ? 1.4 : 1);
+    this.L.n = nEff; this.L.hpMult = this.diff.hp * C.hpMult * Math.pow(1.65, k) * Math.pow(1.18, over) * (this.mod && this.mod.id === 'surge' ? 1.4 : 1);
     if (C.sector !== this.L.sector || k === 0) { this.L.sector = C.sector; this.sector = SECTORS[C.sector]; }
     this.showBanner(`WAVE ${k + 1}`, this.sector.name, 2);
   }
@@ -137,7 +165,7 @@ class Game {
   lose(k, x, y) {
     if (this.state !== 'play' || k <= 0) return;
     if (this.shield > 0) { this.text(x ?? this.sx, (y ?? SQUAD_Y) - 30, 'BLOCKED', '#9ff', 18); return; }
-    if (k > 1) k = Math.max(1, Math.round(k * this.lossMult));
+    if (k > 1 || this.lossMult > 1) k = Math.max(1, Math.round(k * this.lossMult));
     k = Math.min(k, this.N);
     this.N -= k; this.lost += k;
     this.text(this.sx + rand(-20, 20), SQUAD_Y - this.R - 10, '−' + k, '#ff4a4a', 24);
@@ -227,9 +255,13 @@ class Game {
         this.addEnemy(ev.kind, ev.x0 + c * ev.sp + rand(-4, 4), -50 - r * ev.sp * 0.85);
       }
     } else if (ev.type === 'gates') {
-      const g = ev.gates.map((g, i) => ({ op: g.op, v: g.v, x0: i ? W / 2 + 6 : 18, x1: i ? W - 18 : W / 2 - 6, flash: 0,
-        cap: g.op === 'add' ? Math.abs(g.v) + 6 + this.L.n : Math.max(g.v, 1) + 0.5 }));
-      g.forEach((q, i) => { q.perk = ev.gates[i].perk; });
+      const k = ev.gates.length, lw = (W - 36) / k;
+      const g = ev.gates.map((s, i) => {
+        const q = { ...s, x0: 18 + i * lw + (i ? 5 : 0), x1: 18 + (i + 1) * lw - (i < k - 1 ? 5 : 0), flash: 0, scan: 0,
+          cap: s.op === 'add' ? Math.abs(s.v) * 0.6 + 4 + this.L.n * 0.6 : Math.max(s.v, 1) + 0.5 };
+        if (q.op === 'weapon' && this.weapon >= WEAPONS.length - 1) { q.op = 'perk'; q.perk = 'heavy'; }   // nothing left to unlock
+        return q;
+      });
       this.rows.push({ y: -60, gates: g, used: false, swap: ev.swap || 0, swapT: ev.swap || 0 });
     } else if (ev.type === 'perk') {
       this.openChoice();
@@ -254,7 +286,7 @@ class Game {
   spawnBoss(kind = this.L.boss) {
     const def = BOSSES[kind];
     // swarm mode scales boss health with the current difficulty
-    const hp = def.hp * (this.endless ? this.L.hpMult / makeLevel(Object.keys(BOSSES).indexOf(kind) * 5 + 5).hpMult : 1);
+    const hp = def.hp * (this.endless ? this.L.hpMult / makeLevel(Object.keys(BOSSES).indexOf(kind) * 5 + 5).hpMult : this.diff.hp);
     this.boss = { kind, def, x: W / 2, y: -220, ty: 215, hp, max: hp, t: 0, flash: 0, a1: 2, a2: 4, a3: 6, a4: 7, dead: false, deadT: 0, phase: 0, spin: 0 };
     this.bossSpawned = true;
     this.showBanner('WARNING', def.name, 2.5);
@@ -295,6 +327,7 @@ class Game {
       else this.appendChunk();
     }
 
+    if (this.buffs.od > 0) this.buffs.od = Math.max(0, this.buffs.od - dt);
     this.updatePerks(dt);
     this.updateBurrows(dt);
     this.fire(dt);
@@ -324,7 +357,7 @@ class Game {
     const w = WEAPONS[this.weapon];
     this.fireT -= dt;
     if (this.fireT > 0) return;
-    this.fireT += 1 / (w.rate * this.rateMult);
+    this.fireT += 1 / (w.rate * this.rateMult * (this.buffs.od > 0 ? 2 : 1));
     if (this.fireT < 0) this.fireT = 0;
     const offs = this.formation();
     const firing = Math.min(offs.length, w.volley || MAX_FIRING);
@@ -456,12 +489,18 @@ class Game {
         for (const g of row.gates) {
           if (b.x > g.x0 && b.x < g.x1) {
             alive = false;
-            if (g.op === 'perk') { g.flash = 0.05; continue; }
-            const was = gateGood(g);
             // each hit charges the gate a fixed step (not scaled by squad size), up to a cap
             const gain = this.gateGain * WEAPONS[b.w].dmg;
-            if (g.op === 'add') g.v = Math.min(g.v + gain * 0.045, g.cap);
-            else g.v = Math.min(g.v + gain * (g.v < 1 ? 0.004 : 0.0015), g.cap);
+            if (g.op === 'mystery') {          // scanning reveals what it hides
+              g.scan += gain; g.flash = 0.05;
+              if (g.scan >= 30) { this.revealGate(g); this.burst((g.x0 + g.x1) / 2, row.y, '#c060ff', 18, 200, 3); _sfx('flip'); }
+              continue;
+            }
+            if (g.op === 'sac') { g.v = Math.max(0.15, g.v - gain * 0.0016); g.flash = 0.05; continue; }   // shooting cuts the price
+            if (!gateNumeric(g)) { g.flash = 0.05; continue; }
+            const was = gateGood(g);
+            if (g.op === 'add') g.v = Math.min(g.v + gain * 0.036, g.cap);
+            else g.v = Math.min(g.v + gain * (g.v < 1 ? 0.003 : 0.001), g.cap);
             g.flash = 0.08;
             if (!was && gateGood(g)) { _sfx('flip'); this.burst((g.x0 + g.x1) / 2, row.y, '#5ad8ff', 18, 200, 3); }
             alive = false;
@@ -518,11 +557,7 @@ class Game {
     this.burst(p.x, p.y, '#ffffff', 10, 180, 3);
     this.shake = Math.min(14, this.shake + 6);
     this.freeze(0.07);
-    if (p.kind === 'weapon') {
-      if (this.weapon < WEAPONS.length - 1) this.weapon++;
-      this.text(W / 2, SQUAD_Y - 150, WEAPONS[this.weapon].name.toUpperCase() + '!', WEAPONS[this.weapon].color, 30, 1.6);
-      _sfx('upgrade'); _vo('weapon');
-    } else if (p.kind === 'squad') {
+    if (p.kind === 'weapon') this.upgradeWeapon(1, true); else if (p.kind === 'squad') {
       const k = 4 + Math.round(this.L.n * 1.5);
       for (let i = 0; i < Math.min(k, 18); i++) this.flyer('join', this.sx, SQUAD_Y);
       this.N = Math.min(MAX_SQUAD, this.N + k);
@@ -556,7 +591,7 @@ class Game {
       const ddx = e.x - this.sx, ddy = e.y - SQUAD_Y, rr = R * 0.9 + e.r * 0.6;
       if (ddx * ddx + ddy * ddy < rr * rr) {
         this.killEnemy(e, false);
-        this.lose(Math.round(e.def.loss * (1 + this.L.sector * 0.75)), e.x, e.y);
+        this.lose(Math.round(e.def.loss * (1 + this.L.sector * 0.45)), e.x, e.y);
       } else if (e.y > H + 60) e.dead = true;
     }
     this.enemies = this.enemies.filter(e => !e.dead);
@@ -592,28 +627,92 @@ class Game {
       }
       if (!row.used && row.y >= SQUAD_Y - 6) {
         row.used = true;
-        const g = this.sx < W / 2 ? row.gates[0] : row.gates[1];
-        if (g.op === 'perk') { g.taken = true; this.addPerk(g.perk); continue; }
-        const before = this.N;
-        this.N = clamp(gateApply(g, this.N), 0, MAX_SQUAD);
-        const d = this.N - before;
+        const g = row.gates[this.laneOf(row)];
         g.taken = true;
-        if (d >= 0) {
-          this.text(this.sx, SQUAD_Y - this.R - 30, (d > 0 ? '+' : '') + d, '#5ad8ff', 30, 1.2);
-          this.burst(this.sx, SQUAD_Y, '#5ad8ff', 24, 240, 3);
-          for (let i = 0; i < Math.min(d, 18); i++) this.flyer('join', this.sx, SQUAD_Y);
-          _sfx('gateGood');
-        } else {
-          this.N = before;               // lose() handles the subtraction and effects
-          const sh = this.shield; this.shield = 0;
-          this.lose(-d, this.sx, SQUAD_Y);
-          this.shield = sh;
-          this.freeze(0.06);
-          _sfx('gateBad');
-        }
+        this.takeGate(g);
       }
     }
     this.rows = this.rows.filter(r => r.y < H + 80);
+  }
+  laneOf(row, x = this.sx) { return clamp(Math.floor((x - 18) / ((W - 36) / row.gates.length)), 0, row.gates.length - 1); }
+  revealGate(g) {
+    Object.assign(g, g.hidden, { hidden: null, revealed: true });
+    if (g.op === 'add') g.cap = Math.abs(g.v) * 0.6 + 4 + this.L.n * 0.6;
+    if (g.op === 'mul') g.cap = Math.max(g.v, 1) + 0.5;
+    if (g.op === 'weapon' && this.weapon >= WEAPONS.length - 1) { g.op = 'perk'; g.perk = 'heavy'; }
+  }
+  // lose troopers to a gate: shields don't help
+  gateLoss(k) {
+    const sh = this.shield; this.shield = 0;
+    this.lose(k, this.sx, SQUAD_Y);
+    this.shield = sh;
+    this.freeze(0.06);
+    _sfx('gateBad');
+  }
+  upgradeWeapon(k, pod = false) {
+    const w0 = this.weapon;
+    this.weapon = Math.min(WEAPONS.length - 1, this.weapon + k);
+    if (this.weapon === w0 && !pod) { this.addPerk('heavy'); return; }
+    this.text(W / 2, SQUAD_Y - 150, WEAPONS[this.weapon].name.toUpperCase() + '!', WEAPONS[this.weapon].color, 30, 1.6);
+    _sfx('upgrade'); _vo('weapon');
+  }
+  takeGate(g) {
+    const head = (s, c, size = 30) => this.text(W / 2, SQUAD_Y - 190, s, c, size, 1.6);
+    switch (g.op) {
+      case 'mystery': {
+        this.revealGate(g);
+        this.text(this.sx, SQUAD_Y - this.R - 60, '? \u2192 ' + gateLabel(g), '#d090ff', 24, 1.4);
+        return this.takeGate(g);
+      }
+      case 'perk': return this.addPerk(g.perk);
+      case 'weapon': return this.upgradeWeapon(1);
+      case 'sac': {
+        const k = Math.ceil(this.N * g.v);
+        if (k >= this.N) return this.gateLoss(k);
+        this.gateLoss(k);
+        if (g.reward === 'weapon2') this.upgradeWeapon(2);
+        else if (g.reward === 'elite') {
+          this.dmgMult *= 2.5; this.buffs.elite = (this.buffs.elite || 0) + 1;
+          head('ELITE SQUAD!', '#ffb040'); _sfx('upgrade');
+        } else {
+          for (let i = 0; i < 2; i++) {
+            const pool = PERK_IDS.filter(p => (this.perks[p] || 0) < 3);
+            this.addPerk(pool[Math.floor(Math.random() * pool.length)]);
+          }
+        }
+        return;
+      }
+      case 'od':
+        this.buffs.od = Math.max(this.buffs.od || 0, g.v);
+        head('OVERDRIVE!', '#ff70b0'); this.burst(this.sx, SQUAD_Y, '#ff70b0', 30, 260, 3); _sfx('upgrade');
+        return;
+      case 'bounty':
+        this.creditMult *= 2; this.buffs.bounty = (this.buffs.bounty || 0) + 1;
+        head('BOUNTY CONTRACT: 2× CREDITS', '#80ff80', 24); _sfx('upgrade');
+        return;
+      case 'strike': {
+        head('ORBITAL STRIKE!', '#ff7040', 34);
+        this.shake = 18; this.freeze(0.12); _sfx('blast');
+        for (let x = 30; x < W; x += 60) this.burst(x, rand(150, 700), '#ff7040', 10, 260, 5);
+        for (const e of this.enemies) if (e.y > -20) this.killEnemy(e, true);
+        this.enemies = this.enemies.filter(e => !e.dead);
+        this.eshots = [];
+        if (this.boss && !this.boss.dead && this.boss.y > 0) this.hitBoss(this.boss.max * 0.05);
+        return;
+      }
+    }
+    const before = this.N;
+    this.N = clamp(gateApply(g, this.N), 0, MAX_SQUAD);
+    const d = this.N - before;
+    if (d >= 0) {
+      this.text(this.sx, SQUAD_Y - this.R - 30, (d > 0 ? '+' : '') + d, '#5ad8ff', 30, 1.2);
+      this.burst(this.sx, SQUAD_Y, '#5ad8ff', 24, 240, 3);
+      for (let i = 0; i < Math.min(d, 18); i++) this.flyer('join', this.sx, SQUAD_Y);
+      _sfx('gateGood');
+    } else {
+      this.N = before;               // lose() handles the subtraction and effects
+      this.gateLoss(-d);
+    }
   }
 
   updatePods(dt) {
@@ -809,6 +908,7 @@ class Game {
     const row = this.rows.find(r => !r.used && r.y > 40);
     if (row && this.time > 4) this.showHint('gate', 'SHOOT A GATE TO CHARGE IT \u2014 THEN WALK THROUGH');
     if (this.pods.some(p => p.y > 40)) this.showHint('pod', 'BREAK THE POD FOR A BETTER WEAPON');
+    if (row && row.gates.some(g => g.op === 'mystery')) this.showHint('mystery', 'SHOOT THE ? GATE TO SCAN WHAT IT HIDES');
     if (this.enemies.some(e => e.kind === 'spitter' && e.y > 60)) this.showHint('spit', 'DODGE THE GREEN SPIT');
   }
   updateFlyers(dt) {
@@ -844,9 +944,23 @@ class Game {
     const row = this.rows.find(r => !r.used && r.y > 0);
     if (row && row.y > SQUAD_Y - 420) {
       if (row.y > SQUAD_Y - 120 || row.botPick === undefined) {
-        const vals = row.gates.map(g => g.op === 'perk' ? Math.round(this.N * 1.3) + 4 : gateApply(g, this.N));
-        const best = vals[0] >= vals[1] ? 0 : 1;
-        if (row.botPick === undefined) row.botPick = Math.random() < skill ? best : Math.round(Math.random());
+        // rough worth of each gate in troopers
+        const N = this.N, wmax = this.weapon >= WEAPONS.length - 1;
+        const worth = g => {
+          switch (g.op) {
+            case 'perk': return N * 1.25 + 4;
+            case 'weapon': return wmax ? N * 1.2 : N * 1.4 + 5;
+            case 'mystery': return N * 1.15 + 3;
+            case 'sac': return (N - Math.ceil(N * g.v)) * (g.reward === 'elite' ? 2.3 : 1.8);
+            case 'od': return N * 1.2 + 3;
+            case 'strike': return N * 1.1 + this.enemies.length * 0.5;
+            case 'bounty': return N * 1.02;
+          }
+          return gateApply(g, N);
+        };
+        const vals = row.gates.map(worth);
+        const best = vals.indexOf(Math.max(...vals));
+        if (row.botPick === undefined) row.botPick = Math.random() < skill ? best : Math.floor(Math.random() * vals.length);
         else if (row.botPick !== best && Math.random() < skill * 0.02) row.botPick = best;
       }
       return (row.gates[row.botPick].x0 + row.gates[row.botPick].x1) / 2;
@@ -1012,9 +1126,10 @@ class Game {
   }
 
   drawRow(ctx, A, row) {
+    const lane = this.laneOf(row);
     for (const g of row.gates) {
-      const good = gateGood(g), perk = g.op === 'perk';
-      const col = perk ? [255, 200, 60] : good ? [40, 170, 255] : [255, 50, 70];
+      const good = gateGood(g), num = gateNumeric(g), perk = !num;
+      const col = !num ? GATE_COLORS[g.op] : good ? [40, 170, 255] : [255, 50, 70];
       const a = row.used ? (g.taken ? 0.15 : 0.08) : 0.3 + (g.flash > 0 ? 0.25 : 0);
       const x = g.x0 + 14, w = g.x1 - g.x0 - 28, y = row.y - 26;
       const grd = ctx.createLinearGradient(0, y, 0, y + 52);
@@ -1026,35 +1141,52 @@ class Game {
         const yy = y + ((this.anim * 30 + k * 13) % 52);
         ctx.fillStyle = `rgba(${col},${row.used ? 0.05 : 0.18})`; ctx.fillRect(x, yy, w, 2);
       }
-      const aimed = !row.used && row.y > SQUAD_Y - 380 && (this.sx < W / 2) === (g === row.gates[0]);
+      const aimed = !row.used && row.y > SQUAD_Y - 380 && g === row.gates[lane];
+      const F = "Bahnschrift, 'Segoe UI', Arial, sans-serif", cx = x + w / 2;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const fit = (str, wt, size) => { ctx.font = `${wt} ${size}px ${F}`; const m = ctx.measureText(str).width; if (m > w - 6) ctx.font = `${wt} ${Math.floor(size * (w - 6) / m)}px ${F}`; };
       if (aimed) {
         ctx.strokeStyle = good ? '#bfeaff' : '#ffb0b0'; ctx.lineWidth = 3; ctx.globalAlpha = 0.6 + 0.4 * Math.sin(this.anim * 10);
         ctx.strokeRect(x - 3, y - 3, w + 6, 58); ctx.globalAlpha = 1;
-        const res = clamp(gateApply(g, this.N), 0, MAX_SQUAD);
-        ctx.font = "800 18px Bahnschrift, 'Segoe UI', Arial, sans-serif"; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,0.8)'; const ps = '\u2192 ' + res;
-        ctx.strokeText(ps, x + w / 2, row.y + 42); ctx.fillStyle = res >= this.N ? '#9ff0ff' : '#ff9090'; ctx.fillText(ps, x + w / 2, row.y + 42);
+        if (num || g.op === 'sac') {
+          const res = clamp(gateApply(g, this.N), 0, MAX_SQUAD);
+          ctx.font = `800 18px ${F}`; ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,0.8)'; const ps = '\u2192 ' + res;
+          ctx.strokeText(ps, cx, row.y + 42); ctx.fillStyle = res >= this.N ? '#9ff0ff' : '#ff9090'; ctx.fillText(ps, cx, row.y + 42);
+        }
       }
       if (!row.used) {
-        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.font = "900 34px Bahnschrift, 'Segoe UI', Arial, sans-serif";
         ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(0,0,0,0.7)';
-        const s = gateLabel(g);
-        if (perk) ctx.font = "900 22px Bahnschrift, 'Segoe UI', Arial, sans-serif";
-        ctx.strokeText(s, x + w / 2, row.y + 2);
-        ctx.fillStyle = perk ? '#fff0b0' : good ? '#e6f7ff' : '#ffe0e0'; ctx.fillText(s, x + w / 2, row.y + 2);
-        if (perk) { ctx.font = "700 12px Bahnschrift, 'Segoe UI', Arial, sans-serif"; ctx.lineWidth = 3; ctx.strokeText('PERK', x + w / 2, row.y - 17); ctx.fillStyle = '#ffd23a'; ctx.fillText('PERK', x + w / 2, row.y - 17); }
+        let s = gateLabel(g);
+        if (g.op === 'weapon') {             // show the weapon it gives
+          const nx = WEAPONS[Math.min(this.weapon + 1, WEAPONS.length - 1)];
+          s = nx.name.toUpperCase();
+          const ic = A.img['icon_' + nx.id];
+          if (ic) ctx.drawImage(ic, x + 2, row.y - 20, 40, 40);
+        }
+        if (g.op === 'mystery') ctx.font = `900 ${40 + Math.sin(this.anim * 6) * 3}px ${F}`;
+        else fit(s, 900, num ? 34 : 21);
+        ctx.strokeText(s, cx, row.y + 3);
+        ctx.fillStyle = perk ? `rgb(${col.map(c => Math.min(255, c + 90))})` : good ? '#e6f7ff' : '#ffe0e0'; ctx.fillText(s, cx, row.y + 3);
+        const tag = gateTag(g) || (g.revealed ? 'SCANNED' : null);
+        if (tag) {
+          fit(tag, 700, 12); ctx.lineWidth = 3; ctx.strokeText(tag, cx, row.y - 17);
+          ctx.fillStyle = perk ? `rgb(${col})` : '#d0a0ff'; ctx.fillText(tag, cx, row.y - 17);
+        }
+        if (g.op === 'mystery' && g.scan > 0) {
+          ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(x + 10, y + 46, w - 20, 4);
+          ctx.fillStyle = '#d090ff'; ctx.fillRect(x + 10, y + 46, (w - 20) * Math.min(1, g.scan / 30), 4);
+        }
         if (row.swap) {
           const k = row.swapT / row.swap;
           ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(x + 10, y + 46, w - 20, 4);
           ctx.fillStyle = k < 0.25 ? '#ff6070' : '#ffe080'; ctx.fillRect(x + 10, y + 46, (w - 20) * k, 4);
-          ctx.font = "900 16px Bahnschrift, 'Segoe UI', Arial, sans-serif"; ctx.fillStyle = '#ffe080'; ctx.fillText('\u21C4', x + 14, y + 12);
+          ctx.font = `900 16px ${F}`; ctx.fillStyle = '#ffe080'; ctx.fillText('\u21C4', x + 14, y + 12);
         }
       }
       for (const px of [g.x0 + 8, g.x1 - 8]) {
         ctx.drawImage(A.img.pylon, px - 18, row.y - 58, 36, 54);
         ctx.globalCompositeOperation = 'lighter';
-        ctx.drawImage(A.glow(perk ? '#ffc030' : good ? '#2aa8ff' : '#ff3040'), px - 16, row.y - 64, 32, 32);
+        ctx.drawImage(A.glow(perk ? '#' + col.map(c => c.toString(16).padStart(2, '0')).join('') : good ? '#2aa8ff' : '#ff3040'), px - 16, row.y - 64, 32, 32);
         ctx.globalCompositeOperation = 'source-over';
       }
     }
