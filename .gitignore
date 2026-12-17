@@ -1,0 +1,4 @@
+# Source 3D models from Tripo / TRELLIS are ~150 MB each; the rendered sprites in assets/ are what ships.
+art/models/
+art/raw/
+art/audio_raw/
