@@ -8,15 +8,20 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 
 const SAC_REWARD = { perks2: '2 RANDOM PERKS', weapon2: 'WEAPON +2', elite: 'ELITE: ×2.5 DMG' };
+// power gates rank up when shot (rank I -> II -> III); what each rank gives
+const TIERED = { perk: 1, weapon: 1, od: 1, strike: 1, bounty: 1 };
+const ROMAN = ['', ' II', ' III'];
+const OD_TIME = [1, 1.6, 2.4], STRIKE_BOSS = [0.05, 0.12, 0.2], STRIKE_SHIELD = [0, 3, 5], BOUNTY_MULT = [2, 2.5, 3];
 function gateLabel(g) {
+  const t = g.tier || 0;
   switch (g.op) {
-    case 'perk': return PERKS[g.perk].name;
-    case 'weapon': return 'WEAPON UP';
+    case 'perk': return PERKS[g.perk].name + (t ? ' ×2' : '');
+    case 'weapon': return t ? 'WEAPON +2' : 'WEAPON UP';
     case 'mystery': return '?';
     case 'sac': return SAC_REWARD[g.reward];
-    case 'od': return 'OVERDRIVE';
-    case 'strike': return 'ORBITAL STRIKE';
-    case 'bounty': return 'BOUNTY';
+    case 'od': return 'OVERDRIVE' + ROMAN[t];
+    case 'strike': return 'ORBITAL STRIKE' + ROMAN[t];
+    case 'bounty': return 'BOUNTY' + ROMAN[t];
   }
   if (g.op === 'add') { const v = Math.round(g.v); return v >= 0 ? '+' + v : '−' + (-v); }
   const f = g.v >= 1 ? g.v : 1 / g.v;
@@ -26,13 +31,13 @@ function gateLabel(g) {
 // small caption above the label of a special gate
 function gateTag(g) {
   switch (g.op) {
-    case 'perk': return 'PERK';
-    case 'weapon': return 'NEXT WEAPON';
+    case 'perk': return (g.tier || 0) >= 2 ? 'PERK + BONUS PERK' : 'PERK';
+    case 'weapon': return ['NEXT WEAPON', 'TWO WEAPONS UP', 'TWO UP + HEAVY'][g.tier || 0];
     case 'mystery': return 'SHOOT TO SCAN';
     case 'sac': return 'SACRIFICE ' + Math.round(g.v * 100) + '% \u2192';
-    case 'od': return '2× FIRE RATE ' + g.v + 's';
-    case 'strike': return 'CLEAR THE FIELD';
-    case 'bounty': return '2× CREDITS THIS LEVEL';
+    case 'od': return '2× FIRE RATE ' + Math.round(g.v * OD_TIME[g.tier || 0]) + 's';
+    case 'strike': return g.tier ? 'CLEAR + SHIELD ' + STRIKE_SHIELD[g.tier] + 's' : 'CLEAR THE FIELD';
+    case 'bounty': return BOUNTY_MULT[g.tier || 0] + '× CREDITS';
   }
   return null;
 }
@@ -535,6 +540,7 @@ class Game {
               continue;
             }
             if (g.op === 'sac') { g.v = Math.max(0.15, g.v - gain * 0.0016); g.flash = 0.05; continue; }   // shooting cuts the price
+            if (TIERED[g.op]) { this.chargeTier(g, gain, row); continue; }
             if (!gateNumeric(g)) { g.flash = 0.05; continue; }
             const was = gateGood(g);
             if (g.op === 'add') g.v = Math.min(g.v + gain * 0.036, g.cap);
@@ -675,6 +681,25 @@ class Game {
     }
     this.rows = this.rows.filter(r => r.y < H + 80);
   }
+  // charge for the next rank: about 4s, then 6s more, of the whole squad's fire (so it stays fair at any firepower)
+  tierCost(g) {
+    const w = WEAPONS[this.weapon];
+    const perSec = Math.min(this.shown, w.volley || MAX_FIRING) * w.shots.length * w.rate * this.rateMult * w.dmg * this.gateGain;
+    return perSec * (g.tier ? 6 : 4);
+  }
+  chargeTier(g, gain, row) {
+    g.flash = 0.05;
+    if ((g.tier || 0) >= 2) return;
+    g.charge = (g.charge || 0) + gain;
+    const need = this.tierCost(g);
+    if (g.charge < need) return;
+    g.tier = (g.tier || 0) + 1; g.charge = g.tier >= 2 ? 0 : g.charge - need; g.flash = 0.25;
+    const cx = (g.x0 + g.x1) / 2, c = '#' + GATE_COLORS[g.op].map(v => v.toString(16).padStart(2, '0')).join('');
+    this.ring(cx, row.y, g.tier >= 2 ? '#ffe680' : c, (g.x1 - g.x0) * 0.9, 0.5, 7);
+    this.burst(cx, row.y, g.tier >= 2 ? '#ffe680' : c, 20, 220, 3.5);
+    this.text(cx, row.y - 44, g.tier >= 2 ? 'MAX RANK!' : 'RANK UP!', g.tier >= 2 ? '#ffe680' : c, 20, 0.9);
+    _sfx(g.tier >= 2 ? 'upgrade' : 'buy');
+  }
   laneOf(row, x = this.sx) { return clamp(Math.floor((x - 18) / ((W - 36) / row.gates.length)), 0, row.gates.length - 1); }
   revealGate(g) {
     Object.assign(g, g.hidden, { hidden: null, revealed: true });
@@ -706,8 +731,15 @@ class Game {
         this.text(this.sx, SQUAD_Y - this.R - 60, '? \u2192 ' + gateLabel(g), '#d090ff', 24, 1.4);
         return this.takeGate(g);
       }
-      case 'perk': return this.addPerk(g.perk);
-      case 'weapon': return this.upgradeWeapon(1);
+      case 'perk':
+        this.addPerk(g.perk);
+        if (g.tier >= 1) this.addPerk(g.perk);
+        if (g.tier >= 2) this.addPerk(null);
+        return;
+      case 'weapon':
+        this.upgradeWeapon(g.tier ? 2 : 1);
+        if (g.tier >= 2) this.addPerk('heavy');
+        return;
       case 'sac': {
         const k = Math.ceil(this.N * g.v);
         if (k >= this.N) return this.gateLoss(k);
@@ -723,12 +755,12 @@ class Game {
         return;
       }
       case 'od':
-        this.buffs.od = Math.max(this.buffs.od || 0, g.v); this.ring(this.sx, SQUAD_Y, '#ff70b0', 180, 0.5);
+        this.buffs.od = Math.max(this.buffs.od || 0, g.v * OD_TIME[g.tier || 0]); this.ring(this.sx, SQUAD_Y, '#ff70b0', 180, 0.5);
         head('OVERDRIVE!', '#ff70b0'); this.burst(this.sx, SQUAD_Y, '#ff70b0', 30, 260, 3); _sfx('upgrade');
         return;
       case 'bounty':
-        this.creditMult *= 2; this.buffs.bounty = (this.buffs.bounty || 0) + 1;
-        head('BOUNTY CONTRACT: 2× CREDITS', '#80ff80', 24); _sfx('upgrade');
+        this.creditMult *= BOUNTY_MULT[g.tier || 0]; this.buffs.bounty = (this.buffs.bounty || 0) + 1;
+        head(`BOUNTY CONTRACT: ${BOUNTY_MULT[g.tier || 0]}× CREDITS`, '#80ff80', 24); _sfx('upgrade');
         return;
       case 'strike': {
         head('ORBITAL STRIKE!', '#ff7040', 34);
@@ -739,7 +771,8 @@ class Game {
         for (const e of this.enemies) if (e.y > -20) this.killEnemy(e, true);
         this.enemies = this.enemies.filter(e => !e.dead);
         this.eshots = [];
-        if (this.boss && !this.boss.dead && this.boss.y > 0) this.hitBoss(this.boss.max * 0.05);
+        if (this.boss && !this.boss.dead && this.boss.y > 0) this.hitBoss(this.boss.max * STRIKE_BOSS[g.tier || 0] / this.bossMult);
+        if (g.tier) this.shield = Math.max(this.shield, STRIKE_SHIELD[g.tier]);
         return;
       }
     }
@@ -956,6 +989,7 @@ class Game {
     if (row && this.time > 4) this.showHint('gate', 'SHOOT A GATE TO CHARGE IT \u2014 THEN WALK THROUGH');
     if (this.pods.some(p => p.y > 40)) this.showHint('pod', 'BREAK THE POD FOR A BETTER WEAPON');
     if (row && row.gates.some(g => g.op === 'mystery')) this.showHint('mystery', 'SHOOT THE ? GATE TO SCAN WHAT IT HIDES');
+    if (row && row.y > 80 && row.gates.some(g => TIERED[g.op])) this.showHint('rank', 'SHOOT A POWER GATE TO RANK IT UP');
     if (this.enemies.some(e => e.kind === 'spitter' && e.y > 60)) this.showHint('spit', 'DODGE THE GREEN SPIT');
   }
   updateFlyers(dt) {
@@ -996,6 +1030,10 @@ class Game {
         // rough worth of each gate in troopers
         const N = this.N, wmax = this.weapon >= WEAPONS.length - 1;
         const worth = g => {
+          if (TIERED[g.op] && g.tier) return worthBase(g) * (1 + 0.15 * g.tier);
+          return worthBase(g);
+        };
+        const worthBase = g => {
           switch (g.op) {
             case 'perk': return N * 1.25 + 4;
             case 'weapon': return wmax ? N * 1.2 : N * 1.4 + 5;
@@ -1234,7 +1272,7 @@ class Game {
         ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(0,0,0,0.7)';
         let s = gateLabel(g);
         if (g.op === 'weapon') {             // show the weapon it gives
-          const nx = WEAPONS[Math.min(this.weapon + 1, WEAPONS.length - 1)];
+          const nx = WEAPONS[Math.min(this.weapon + (g.tier ? 2 : 1), WEAPONS.length - 1)];
           s = nx.name.toUpperCase();
           const ic = A.img['icon_' + nx.id];
           if (ic) ctx.drawImage(ic, x + 2, row.y - 20, 40, 40);
@@ -1247,6 +1285,19 @@ class Game {
         if (tag) {
           fit(tag, 700, 12); ctx.lineWidth = 3; ctx.strokeText(tag, cx, row.y - 17);
           ctx.fillStyle = perk ? `rgb(${col})` : '#d0a0ff'; ctx.fillText(tag, cx, row.y - 17);
+        }
+        if (TIERED[g.op]) {
+          const t = g.tier || 0, c = `rgb(${col})`;
+          ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(x + 10, y + 46, w - 20, 4);
+          ctx.fillStyle = t >= 2 ? '#ffe680' : c; ctx.fillRect(x + 10, y + 46, (w - 20) * (t >= 2 ? 1 : Math.min(1, (g.charge || 0) / this.tierCost(g))), 4);
+          for (let i = 0; i < 3; i++) {       // rank pips, centred under the gate
+            const px = cx + (i - 1) * 13, py = y + 60, on = i <= t;
+            ctx.beginPath(); ctx.moveTo(px, py - 5); ctx.lineTo(px + 5, py); ctx.lineTo(px, py + 5); ctx.lineTo(px - 5, py); ctx.closePath();
+            ctx.fillStyle = on ? (t >= 2 ? '#ffe680' : c) : 'rgba(0,0,0,0.5)'; ctx.fill();
+            ctx.lineWidth = 1; ctx.strokeStyle = on ? '#fff' : `rgba(${col},0.7)`; ctx.stroke();
+          }
+          if (t >= 2) { ctx.strokeStyle = `rgba(255,230,128,${0.5 + 0.4 * Math.sin(this.anim * 8)})`; ctx.lineWidth = 2; ctx.strokeRect(x - 1, y - 1, w + 2, 54); }
+          ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(0,0,0,0.7)';
         }
         if (g.op === 'mystery' && g.scan > 0) {
           ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(x + 10, y + 46, w - 20, 4);

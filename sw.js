@@ -2,7 +2,7 @@
 // Offline support. Code (html/js) is network-first so updates show up straight away;
 // sprites and sound effects are cache-first. Music streams with Range requests and is left
 // to the network: offline, the game falls back to its built-in synth music.
-const VERSION = 'swarmfall-v3';
+const VERSION = 'swarmfall-v4';
 const SHELL = [
   './', './index.html', './manifest.webmanifest',
   './src/data.js', './src/audio.js', './src/assets.js', './src/game.js', './src/main.js',

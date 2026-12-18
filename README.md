@@ -66,6 +66,10 @@ The site is static. Publish **only** `index.html`, `manifest.webmanifest`, `sw.j
   - **ORBITAL STRIKE** wipes every enemy on screen.
   - **BOUNTY** doubles credits for the rest of the level.
   - **?** is a mystery gate: shoot it to scan what it hides (×3, a perk… or a trap).
+  - **Ranks**: shooting a power gate (perk, weapon, overdrive, strike, bounty) fills a rank bar. Rank II takes
+    about 4 s of the squad's focused fire and rank III 6 s more (the cost follows your firepower). Rank II/III give
+    perk ×2 / + a bonus perk, two weapons up / + Heavy, overdrive 16 s / 24 s, strike + 3 s / 5 s shield and more
+    boss damage, bounty 2.5× / 3× credits.
   - **SACRIFICE** costs 40% of the squad for two perks, two weapon tiers or an Elite squad (×2.5 damage). Shooting it lowers the price.
   - From level 7, some rows have three lanes.
 - **Meta progression** (saved in localStorage), all in the Armory:
