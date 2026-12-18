@@ -9,7 +9,7 @@ const ctx = canvas.getContext('2d');
 let view = { s: 1, ox: 0, oy: 0, dpr: 1 };
 
 function freshSave() {
-  return { credits: 0, unlocked: 1, stars: {}, best: {}, muted: false, swarmBest: 0, daily: { day: 0, best: 0 }, squad: 'rifle', owned: ['rifle'], skin: 'standard',
+  return { credits: 0, unlocked: 1, stars: {}, best: {}, muted: false, swarmBest: 0, swarmRuns: [], daily: { day: 0, best: 0, streak: 0, last: 0 }, squad: 'rifle', owned: ['rifle'], skin: 'standard',
     settings: { difficulty: 'normal', music: 0.8, sfx: 1, voice: true, shake: true, dmgNumbers: true }, upg: Object.fromEntries(UPGRADES.map(u => [u.id, 0])) };
 }
 function loadSave() {
@@ -35,10 +35,27 @@ function go(screen) {
 
 // Swarm Mode / Daily Challenge unlock once Sector I is secured
 const MODES_AT = 6;
-function todaySeed() { const d = new Date(); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); }
+const daySeed = d => d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+function todaySeed() { return daySeed(new Date()); }
+function yesterdaySeed() { const d = new Date(); d.setDate(d.getDate() - 1); return daySeed(d); }
+// daily streak: consecutive days with at least one Daily Challenge run; +10% credits per extra day, up to +50%
+function dailyStreak() {
+  const D = save.daily;
+  return D.last === todaySeed() || D.last === yesterdaySeed() ? D.streak || 0 : 0;
+}
+const streakBonus = s => Math.min(0.5, 0.1 * Math.max(0, s - 1));
+function touchStreak() {
+  const D = save.daily, day = todaySeed();
+  if (D.last === day) return;
+  D.streak = D.last === yesterdaySeed() ? (D.streak || 0) + 1 : 1; D.last = day;
+  persist();
+}
+function shortDate(seed) { return ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][Math.floor(seed / 100) % 100 - 1] + ' ' + seed % 100; }
 function startRun(mode) {
   const seed = mode === 'daily' ? todaySeed() : 1 + Math.floor(Math.random() * 1e6);
-  app.game = new Game(0, save, { mode, seed });
+  if (mode === 'daily') touchStreak();
+  const best = mode === 'daily' ? (save.daily.day === todaySeed() ? save.daily.best : 0) : save.swarmBest;
+  app.game = new Game(0, save, { mode, seed, best });
   app.result = null;
   go('play');
   Sfx.playMusic('s0');
@@ -55,16 +72,20 @@ function startLevel(n) {
 
 function finishLevel(g) {
   if (g.endless) {
-    const score = g.score, earned = g.credits;
-    let best, newBest = false;
+    const score = g.score;
+    let best, newBest = false, earned = g.credits, bonus = 0;
     if (g.mode === 'daily') {
       const day = todaySeed();
-      if (save.daily.day !== day) save.daily = { day, best: 0 };
+      if (save.daily.day !== day) { save.daily.day = day; save.daily.best = 0; }
       newBest = score > save.daily.best; save.daily.best = Math.max(save.daily.best, score); best = save.daily.best;
-    } else { newBest = score > save.swarmBest; save.swarmBest = Math.max(save.swarmBest, score); best = save.swarmBest; }
+      bonus = streakBonus(dailyStreak()); earned = Math.round(earned * (1 + bonus));
+    } else {
+      newBest = score > save.swarmBest; save.swarmBest = Math.max(save.swarmBest, score); best = save.swarmBest;
+      save.swarmRuns = (save.swarmRuns || []).concat([{ s: score, w: g.endless.k, d: todaySeed() }]).sort((a, b) => b.s - a.s).slice(0, 5);
+    }
     save.credits += earned;
     persist();
-    app.result = { endless: true, mode: g.mode, score, best, newBest, earned, wave: g.endless.k, kills: g.kills, peak: g.peak, bosses: g.bossKills, t: 0 };
+    app.result = { endless: true, mode: g.mode, score, best, newBest, earned, bonus, wave: g.endless.k, kills: g.kills, peak: g.peak, bosses: g.bossKills, t: 0 };
     return;
   }
   const won = g.state === 'won';
@@ -331,10 +352,14 @@ function drawModes() {
   ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
   ctx.drawImage(Assets.img.boss_devourer_0, W - 200, 210, 160, 160);
   text('ENDLESS', 56, 236, 30, '#ffc0d4', 'left', 900);
-  text('A new random swarm every run.', 56, 272, 15, '#cde', 'left', 600);
-  text('Enemies toughen every wave;', 56, 296, 15, '#cde', 'left', 600);
-  text('a boss guards each new sector.', 56, 320, 15, '#cde', 'left', 600);
-  text('BEST  ' + (save.swarmBest || 0).toLocaleString(), 56, 362, 22, '#ffd23a', 'left', 900);
+  text('New swarm every run. Boss every 3rd wave.', 56, 268, 15, '#cde', 'left', 600);
+  const runs = save.swarmRuns || [];
+  if (!runs.length) text(save.swarmBest ? 'BEST  ' + save.swarmBest.toLocaleString() : 'No runs yet: set the first record', 56, 330, save.swarmBest ? 22 : 16, '#ffd23a', 'left', 900);
+  runs.slice(0, 3).forEach((r, i) => {
+    const y = 304 + i * 26, c = i ? '#d8c27a' : '#ffd23a';
+    text(`#${i + 1}  ${r.s.toLocaleString()}`, 56, y, i ? 17 : 21, c, 'left', 900);
+    text(`WAVE ${r.w}  •  ${shortDate(r.d)}`, 196, y, 13, '#9ab', 'left', 700);
+  });
   button('DEPLOY', 56, 392, W - 112, 56, () => startRun('swarm'), { color: '#ff5a8a', textColor: '#ffe0ea' });
   // daily
   const day = todaySeed(), mod = DAILY_MODS[day % DAILY_MODS.length];
@@ -346,8 +371,11 @@ function drawModes() {
   text(mod.name, W / 2, 608, 22, '#ffd23a', 'center', 900);
   text(mod.desc, W / 2, 638, 15, '#fff', 'center', 600);
   text("TODAY'S BEST  " + best.toLocaleString(), 56, 690, 22, '#ffd23a', 'left', 900);
+  const st = dailyStreak();
+  if (st) text(`STREAK ${st}` + (streakBonus(st) ? `  +${Math.round(streakBonus(st) * 100)}% ●` : ''), W - 56, 690, 15, '#ff9a40', 'right', 900);
   button('ACCEPT', 56, 710, W - 112, 56, () => startRun('daily'), { color: '#ffd23a', textColor: '#ffe9a0' });
-  text('Score: kills + distance + 1000 per boss  \u2022  credits are kept', W / 2, 810, 13, '#789', 'center', 600);
+  text('Score: kills + distance + 1000 per boss  \u2022  credits are kept', W / 2, 800, 13, '#789', 'center', 600);
+  text('Play the daily on consecutive days for up to +50% credits', W / 2, 820, 13, '#789', 'center', 600);
   button('BACK', 20, H - 76, 160, 56, () => go('map'));
   muteButton(W - 112, H - 68);
 }
@@ -560,7 +588,8 @@ function drawHud(g) {
     g.drawBar(ctx, bx, 34, bw, 12, g.boss.hp / g.boss.max, g.boss.def.color);
   } else {
     if (g.endless) {
-      text(g.score.toLocaleString(), W / 2, 24, 26, '#ffd23a', 'center', 900);
+      text(g.score.toLocaleString(), W / 2, 24, 26, g.bestHit ? '#7ff0ff' : '#ffd23a', 'center', 900);
+      if (g.bestAt) text(g.bestHit ? 'RECORD!' : 'BEST ' + g.bestAt.toLocaleString(), W - 76, 34, 12, g.bestHit ? '#7ff0ff' : '#9ab', 'right', 800);
       text(`▲ ${g.kills}   ● ${g.credits}` + (g.mod ? '   ' + g.mod.name : ''), W / 2, 52, 14, '#cde', 'center', 700);
     } else {
       ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(bx, 24, bw, 10);
@@ -647,7 +676,7 @@ function drawResult(g) {
       if (!r.cheer) { r.cheer = 1; Sfx.play('buy'); }
       text(Math.sin(app.t * 8) > -0.4 ? '\u2605 NEW BEST \u2605' : '', W / 2, 400, 20, '#7ff0ff', 'center', 900);
     } else text('Best  ' + r.best.toLocaleString(), W / 2, 400, 18, '#9ab', 'center', 700);
-    const rows = [['Waves reached', r.wave], ['Bosses slain', r.bosses], ['Peak squad', r.peak], ['Kills', r.kills], ['Credits earned', '+' + r.earned]];
+    const rows = [['Waves reached', r.wave], ['Bosses slain', r.bosses], ['Peak squad', r.peak], ['Kills', r.kills], ['Credits earned', '+' + r.earned + (r.bonus ? ` (+${Math.round(r.bonus * 100)}%)` : '')]];
     rows.forEach(([k, v], i) => {
       text(k, 100, 450 + i * 36, 19, '#bcd', 'left', 700);
       text(String(v), W - 100, 450 + i * 36, 21, i === 4 ? '#ffd23a' : '#fff', 'right', 900);

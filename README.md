@@ -42,9 +42,14 @@ The site is static. Publish **only** `index.html`, `manifest.webmanifest`, `sw.j
   Bosses: Brood Queen, Siege Colossus, The Overmind, then Frost Matriarch, Foundry Titan and The Devourer — these
   last three have 3 phases and a glowing **weak point** (×3 damage) that opens, swaps sides or orbits.
   Sectors IV–VI use recoloured copies of the Blender backgrounds (canvas filters in `src/assets.js`).
-- **Swarm Mode** (unlocks after Sector I): endless generated waves through every sector, getting tougher each wave;
-  score = kills + distance + 1000 per boss, best score saved. **Daily Challenge**: the same seeded swarm for
-  everyone on a given date, with one twist (Glass Cannon, Perk Rain, Swarm Surge, Hot Gates, Full Armory).
+- **Swarm Mode** (unlocks after Sector I): endless generated waves, getting tougher each wave, with a boss every
+  third wave (all six in turn, the backdrop moving on a sector after each). Score = kills + distance + 1000 per boss;
+  your top 5 runs are saved, and the HUD flags the moment you beat your record. **Daily Challenge**: the same seeded
+  swarm for everyone on a given date, with one twist (Glass Cannon, Perk Rain, Swarm Surge, Hot Gates, Full Armory,
+  Blind Run, Overclock, Elite Few). Playing on consecutive days builds a streak: +10% credits per day, up to +50%.
+- **Game feel**: slow motion on mystery reveals, orbital strikes and boss kills; screen flashes and shockwave rings;
+  a squad counter that punches on every change; a red warning vignette when the squad is nearly gone. Turning off
+  screen shake also tones down the flashes.
 - **7 weapons** (picked up from armory pods during a level): Pulse Rifle → Twin Blaster → Flamer (short-range
   cone) → Plasma Spreader → Rocket Pod (splash) → Rail Lance (piercing) → Tesla Arc (chain lightning).
   Sector II starts you on the Twin Blaster, Sector III on the Flamer.

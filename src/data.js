@@ -51,6 +51,9 @@ const DAILY_MODS = [
   { id: 'surge',  name: 'SWARM SURGE',  desc: 'Enemies have +40% health, kills pay double' },
   { id: 'gates',  name: 'HOT GATES',    desc: 'Gates charge twice as fast' },
   { id: 'armory', name: 'FULL ARMORY',  desc: 'Start with the Rocket Pod' },
+  { id: 'blind',  name: 'BLIND RUN',    desc: 'Every gate is hidden: shoot to scan' },
+  { id: 'overclock', name: 'OVERCLOCK', desc: 'Permanent overdrive, but enemies +60% health' },
+  { id: 'elite',  name: 'ELITE FEW',    desc: 'Start as an Elite squad (×2.5 dmg); + gates give half' },
 ];
 
 const BOSSES = {
