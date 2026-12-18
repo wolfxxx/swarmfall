@@ -44,6 +44,32 @@ const PERKS = {
 };
 const PERK_IDS = Object.keys(PERKS);
 
+// perk synergies: owning both perks of a pair unlocks a bonus effect for the rest of the level
+const SYNERGIES = [
+  { id: 'frag',    a: 'shrapnel', b: 'pierce', name: 'FRAG STORM',     desc: 'Bigger, stronger shrapnel on every pierce' },
+  { id: 'hunter',  a: 'drones',   b: 'rapid',  name: 'HUNTER DRONES',  desc: 'Drone shots explode' },
+  { id: 'life',    a: 'medic',    b: 'aegis',  name: 'LIFELINE',       desc: 'Blocked hits heal; medics work twice as fast under shield' },
+  { id: 'siphon',  a: 'magnet',   b: 'heavy',  name: 'SIPHON',         desc: 'Every gate you pass grants 4s Overdrive' },
+  { id: 'chain',   a: 'shrapnel', b: 'heavy',  name: 'CHAIN REACTION', desc: 'Kills explode and hurt nearby enemies' },
+];
+
+// squad abilities: one per class, fired with the ability button (or Space); recharges over time and faster with kills
+const ABILITIES = {
+  frag:       { name: 'FRAG BARRAGE', desc: 'Grenades carpet the lane',          color: '#ff9a40', cd: 22 },
+  overcharge: { name: 'OVERCHARGE',   desc: '6s of ×2.5 dmg, +3 pierce',          color: '#ff6a3a', cd: 24 },
+  triage:     { name: 'TRIAGE',       desc: '+30% troopers, 2s shield',            color: '#5aff8a', cd: 26 },
+  emp:        { name: 'EMP PULSE',    desc: 'Freeze foes, charge gates', color: '#ffd23a', cd: 22 },
+  bulwark:    { name: 'BULWARK',      desc: '4s shield + shockwave', color: '#c080ff', cd: 24 },
+};
+
+// elite enemies: a glowing champion with a trait, more health and a guaranteed reward
+const ELITE_TRAITS = {
+  swift:    { name: 'SWIFT',    color: '#40e0ff' },
+  regen:    { name: 'REGEN',    color: '#5aff8a' },
+  splitter: { name: 'SPLITTER', color: '#ff60d0' },
+  warded:   { name: 'WARDED',   color: '#ffd23a' },
+};
+
 // Daily Challenge twist, picked from the date
 const DAILY_MODS = [
   { id: 'glass',  name: 'GLASS CANNON', desc: '+60% damage, but the squad starts at half size' },
@@ -108,15 +134,15 @@ const UPGRADE_TIER = { recruits: 0, firepower: 0, cadence: 0, hacker: 1, barrier
 
 // squad classes: chosen in the Armory, applied at level start
 const CLASSES = [
-  { id: 'rifle',    name: 'Rifle Squad',   color: '#24dcff', cost: 0,
+  { id: 'rifle', ability: 'frag',    name: 'Rifle Squad',   color: '#24dcff', cost: 0,
     desc: 'Balanced all-rounders.', perks: [] },
-  { id: 'assault',  name: 'Assault Squad', color: '#ff6a3a', cost: 1500,
+  { id: 'assault', ability: 'overcharge',  name: 'Assault Squad', color: '#ff6a3a', cost: 1500,
     desc: '+30% damage, \u221215% fire rate.', dmg: 1.3, rate: 0.85, perks: [] },
-  { id: 'medic',    name: 'Medic Corps',   color: '#5aff8a', cost: 2500,
+  { id: 'medic', ability: 'triage',    name: 'Medic Corps',   color: '#5aff8a', cost: 2500,
     desc: 'Starts with Field Medic. +4 troopers.', bonusN: 4, perks: ['medic'] },
-  { id: 'engineer', name: 'Engineers',     color: '#ffd23a', cost: 4000,
+  { id: 'engineer', ability: 'emp', name: 'Engineers',     color: '#ffd23a', cost: 4000,
     desc: 'Gates charge 50% faster. Starts with a drone.', gate: 1.5, perks: ['drones'] },
-  { id: 'vanguard', name: 'Vanguard',      color: '#c080ff', cost: 7000,
+  { id: 'vanguard', ability: 'bulwark', name: 'Vanguard',      color: '#c080ff', cost: 7000,
     desc: 'Starts with Aegis and Piercing. \u221220% troopers.', nMult: 0.8, perks: ['aegis', 'pierce'] },
 ];
 

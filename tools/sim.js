@@ -16,6 +16,7 @@ function play(n, save) {
   let t = 0;
   while (g.state === 'play' && t < 400) {
     if (g.choice) g.autoPick();
+    g.botAbility();
     g.targetX = g.botTarget(skill);
     g.update(dt); t += dt;
   }

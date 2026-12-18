@@ -92,6 +92,9 @@ class Game {
     // game feel: slow motion, full-screen flash, shockwave rings, squad-count punch
     this.slow = 0; this.slowK = 1; this.flashFx = null; this.rings = []; this.pop = 0; this.lastN = this.N;
     this.bestAt = opts.best || 0; this.bestHit = false; this.modHp = 1; this.odPerm = false;
+    // class ability (charge 0..1), its timed effects, active perk synergies
+    this.ab = ABILITIES[cls.ability] ? cls.ability : 'frag'; this.abCharge = 0.5;
+    this.overT = 0; this.emp = 0; this.grenades = []; this.syn = {};
     // first-play hints (levels 1-2 until they have been cleared once)
     this.hints = !this.endless && levelN <= 2 && !(save.stars && save.stars[levelN] > 0) ? { steer: 0, gate: 0, pod: 0, shown: {} } : null;
     this.hint = null;
@@ -159,6 +162,76 @@ class Game {
     else if (m.id === 'armory') this.weapon = Math.max(this.weapon, 4);
   }
 
+  // ------------------------------------------------------------ class ability
+  // the squad's damage per second at the moment (abilities scale with it)
+  get dps() { const w = WEAPONS[this.weapon]; return w.dmg * this.dmgMult * this.N * w.shots.length * w.rate * this.rateMult; }
+  useAbility() {
+    if (this.state !== 'play' || this.choice || this.abCharge < 1) return false;
+    this.abCharge = 0;
+    const A = ABILITIES[this.ab], dps = this.dps;
+    this.text(W / 2, SQUAD_Y - 230, A.name + '!', A.color, 32, 1.4);
+    switch (this.ab) {
+      case 'frag':
+        for (let i = 0; i < 7; i++) this.grenades.push({ x: clamp(this.sx + rand(-50, 50), 40, W - 40), y: SQUAD_Y - 130 - i * 85, t: 0.25 + i * 0.07, dmg: dps * 0.9 });
+        _sfx('cannon');
+        break;
+      case 'overcharge':
+        this.overT = 6; this.ring(this.sx, SQUAD_Y, A.color, 220, 0.6, 10); this.flash(A.color, 0.2); _sfx('upgrade');
+        break;
+      case 'triage': {
+        const k = Math.max(6, Math.round(this.N * 0.3));
+        this.N = Math.min(MAX_SQUAD, this.N + k); this.shield = Math.max(this.shield, 2);
+        this.text(this.sx, SQUAD_Y - this.R - 40, '+' + k, '#7dff9a', 30, 1.2);
+        for (let i = 0; i < Math.min(k, 18); i++) this.flyer('join', this.sx, SQUAD_Y);
+        this.ring(this.sx, SQUAD_Y, A.color, 200, 0.6, 10); this.flash(A.color, 0.2); _sfx('gateGood');
+        break;
+      }
+      case 'emp':
+        this.emp = 3; this.eshots = [];
+        for (const row of this.rows) {
+          if (row.used) continue;
+          for (const g of row.gates) {
+            if (g.op === 'mystery') this.revealGate(g);
+            else if (TIERED[g.op]) this.chargeTier(g, this.tierCost(g) * 0.6, row);
+            else if (gateNumeric(g)) g.v += (g.cap - g.v) * 0.5;
+            g.flash = 0.3;
+          }
+        }
+        for (let i = 0; i < 3; i++) this.ring(this.sx, SQUAD_Y, A.color, 500 + i * 160, 0.5 + i * 0.15, 8);
+        this.flash('#fff2a0', 0.35, 0.35); this.shake = Math.min(14, this.shake + 6); _sfx('blast');
+        break;
+      case 'bulwark':
+        this.shield = Math.max(this.shield, 4);
+        for (const e of this.enemies) {
+          const dx = e.x - this.sx, dy = e.y - SQUAD_Y, d = Math.sqrt(dx * dx + dy * dy);
+          if (d < 360) { e.y -= 200 * (1 - d / 360) + 30; this.damageEnemy(e, dps * 0.5, null); }
+        }
+        this.enemies = this.enemies.filter(e => !e.dead);
+        this.ring(this.sx, SQUAD_Y, A.color, 360, 0.5, 14); this.flash(A.color, 0.3, 0.35); this.shake = Math.min(16, this.shake + 10); _sfx('blast');
+        break;
+    }
+    return true;
+  }
+  updateGrenades(dt) {
+    for (const g of this.grenades) {
+      g.y += this.scroll * dt;
+      if ((g.t -= dt) > 0) continue;
+      g.done = true;
+      this.splashAt(g.x, g.y, g.dmg, 95, null);
+      const b = this.boss;
+      if (b && !b.dead && b.y > 0 && Math.hypot(b.x - g.x, b.y - g.y) < b.def.r + 95) this.hitBoss(g.dmg * 0.5);
+      this.burst(g.x, g.y, '#ff9a40', 16, 300, 5); this.burst(g.x, g.y, '#fff2a0', 6, 160, 4);
+      this.ring(g.x, g.y, '#ff9a40', 95, 0.35, 6); this.decal(g.x, g.y, '#40200a', 30);
+      this.shake = Math.min(14, this.shake + 3); _sfx('boom');
+    }
+    this.grenades = this.grenades.filter(g => !g.done);
+    if (this.enemies.some(e => e.dead)) this.enemies = this.enemies.filter(e => !e.dead);
+  }
+  // sim / demo: fire the ability when there is something worth hitting
+  botAbility() {
+    if (this.abCharge >= 1 && (this.enemies.filter(e => e.y > 100).length > 8 || (this.boss && !this.boss.dead && this.boss.y > 100) || this.N < this.peak * 0.4)) this.useAbility();
+  }
+
   // ------------------------------------------------------------ squad
   get shown() { return Math.min(this.N, MAX_SHOWN); }
   get R() { return 11 * Math.sqrt(Math.max(1, this.shown)) + 12; }
@@ -178,7 +251,11 @@ class Game {
 
   lose(k, x, y) {
     if (this.state !== 'play' || k <= 0) return;
-    if (this.shield > 0) { this.text(x ?? this.sx, (y ?? SQUAD_Y) - 30, 'BLOCKED', '#9ff', 18); return; }
+    if (this.shield > 0) {
+      this.text(x ?? this.sx, (y ?? SQUAD_Y) - 30, this.syn.life ? 'BLOCKED +1' : 'BLOCKED', '#9ff', 18);
+      if (this.syn.life) { this.N = Math.min(MAX_SQUAD, this.N + 1); this.flyer('join', this.sx, SQUAD_Y); }
+      return;
+    }
     if (k > 1 || this.lossMult > 1) k = Math.max(1, Math.round(k * this.lossMult));
     k = Math.min(k, this.N);
     this.N -= k; this.lost += k;
@@ -262,6 +339,7 @@ class Game {
       if (!id || this.perks[id] >= 3) id = pool[Math.floor(Math.random() * pool.length)];
     }
     this.perks[id] = (this.perks[id] || 0) + 1;
+    for (const S of SYNERGIES) if (!this.syn[S.id] && this.perks[S.a] && this.perks[S.b]) this.unlockSynergy(S);
     if (id === 'rapid') this.rateMult *= 1.25;
     else if (id === 'heavy') this.dmgMult *= 1.3;
     else if (id === 'pierce') this.pierceBonus++;
@@ -272,6 +350,17 @@ class Game {
     _sfx('upgrade');
   }
 
+  unlockSynergy(S) {
+    this.syn[S.id] = 1;
+    this.showBanner('SYNERGY!', S.name, 2.4);
+    this.text(W / 2, 520, S.desc, '#ffe680', 17, 2.6);
+    this.flash('#ffd23a', 0.25, 0.4); this.ring(this.sx, SQUAD_Y, '#ffe680', 300, 0.8, 10);
+    this.burst(this.sx, SQUAD_Y, '#ffe680', 40, 320, 4);
+    _sfx('win');
+  }
+  // would taking this perk complete a synergy? (for the supply-drop cards)
+  synergyFor(id) { return SYNERGIES.find(S => !this.syn[S.id] && ((S.a === id && this.perks[S.b]) || (S.b === id && this.perks[S.a]))); }
+
   showHint(key, msg, t = 3.2) {
     if (!this.hints || this.hints.shown[key]) return;
     this.hints.shown[key] = true; this.hint = { msg, t, max: t };
@@ -280,9 +369,15 @@ class Game {
   // ------------------------------------------------------------ spawning
   spawn(ev) {
     if (ev.type === 'wave') {
-      const def = ENEMIES[ev.kind];
+      const def = ENEMIES[ev.kind], first = this.enemies.length;
       for (let r = 0; r < ev.rows; r++) for (let c = 0; c < ev.cols; c++) {
         this.addEnemy(ev.kind, ev.x0 + c * ev.sp + rand(-4, 4), -50 - r * ev.sp * 0.85);
+      }
+      // from level 3, some waves bring an elite
+      const added = this.enemies.length - first;
+      if (this.L.n >= 3 && added && Math.random() < Math.min(0.45, 0.16 + 0.01 * this.L.n)) {
+        const ids = Object.keys(ELITE_TRAITS);
+        this.makeElite(this.enemies[first + Math.floor(added / 2)], ids[Math.floor(Math.random() * ids.length)]);
       }
     } else if (ev.type === 'gates') {
       const k = ev.gates.length, lw = (W - 36) / k;
@@ -316,6 +411,25 @@ class Game {
     if (def.shield) { e.shMax = e.sh = hp * def.shield; e.shT = 0; }
     this.enemies.push(e);
     return e;
+  }
+  makeElite(e, trait) {
+    e.elite = trait; e.hp = e.max = e.hp * 7; e.r *= 1.2; e.sc = 1.4;
+    if (trait === 'swift') e.spdK = 1.8;
+    if (trait === 'warded') { e.shMax = e.sh = e.max * 0.8; e.shT = 0; }
+    if (!this.said.elite) { this.said.elite = 1; this.showHint('elite', 'ELITE! KILL IT FOR A REWARD'); }
+  }
+  eliteDown(e) {
+    const T = ELITE_TRAITS[e.elite];
+    const k = Math.max(3, Math.round(this.N * 0.06));
+    this.N = Math.min(MAX_SQUAD, this.N + k);
+    this.credits += Math.round(e.def.credit * 8 * this.creditMult);
+    this.abCharge = Math.min(1, this.abCharge + 0.35);
+    this.text(e.x, e.y - 30, 'ELITE DOWN +' + k, '#ffe680', 22, 1.3);
+    this.ring(e.x, e.y, T.color, 140, 0.55, 8); this.burst(e.x, e.y, T.color, 24, 260, 4);
+    for (let i = 0; i < Math.min(k, 10); i++) this.flyer('join', e.x, e.y);
+    _sfx('buy');
+    if (Math.random() < 0.25) this.addPerk(null);
+    if (e.elite === 'splitter' && this.state === 'play') for (let i = 0; i < 3; i++) this.addEnemy(e.kind, e.x + (i - 1) * 30, e.y + rand(-8, 8));
   }
   spawnBoss(kind = this.L.boss) {
     const def = BOSSES[kind];
@@ -371,6 +485,9 @@ class Game {
     }
 
     if (this.buffs.od > 0) this.buffs.od = Math.max(0, this.buffs.od - dt);
+    this.abCharge = Math.min(1, this.abCharge + dt / ABILITIES[this.ab].cd);
+    this.overT = Math.max(0, this.overT - dt); this.emp = Math.max(0, this.emp - dt);
+    this.updateGrenades(dt);
     this.updatePerks(dt);
     this.updateBurrows(dt);
     this.fire(dt);
@@ -404,7 +521,8 @@ class Game {
     if (this.fireT < 0) this.fireT = 0;
     const offs = this.formation();
     const firing = Math.min(offs.length, w.volley || MAX_FIRING);
-    const dmg = w.dmg * this.dmgMult * this.N / firing;
+    const dmg = w.dmg * this.dmgMult * (this.overT > 0 ? 2.5 : 1) * this.N / firing;
+    const pierce = (w.pierce || 1) + this.pierceBonus + (this.overT > 0 ? 3 : 0);
     const step = offs.length / firing;
     this.muzzle.length = 0; this.muzzleT = 0.05;
     if (w.kick) this.shake = Math.min(w.kick * 3, this.shake + w.kick);
@@ -415,7 +533,7 @@ class Game {
       for (const [ox, ang] of w.shots) {
         const a = ang + (w.flame ? rand(-0.06, 0.06) : 0);
         this.bullets.push({ x: bx + ox, y: by, vx: Math.sin(a) * w.speed, vy: -Math.cos(a) * w.speed, dmg, w: this.weapon,
-          pierce: (w.pierce || 1) + this.pierceBonus, hits: null, age: 0 });
+          pierce, hits: null, age: 0 });
       }
     }
     // gun drones hover either side of the squad and fire the current weapon
@@ -424,7 +542,8 @@ class Game {
       const ddmg = w.dmg * this.dmgMult * Math.max(3, this.N * 0.1) * dr;
       for (const side of [-1, 1]) {
         const p = this.dronePos(side);
-        this.bullets.push({ x: p.x, y: p.y - 10, vx: 0, vy: -w.speed, dmg: ddmg, w: this.weapon, pierce: (w.pierce || 1) + this.pierceBonus, hits: null, age: 0 });
+        this.bullets.push({ x: p.x, y: p.y - 10, vx: 0, vy: -w.speed, dmg: ddmg * (this.syn.hunter ? 1.5 : 1), w: this.weapon, pierce: (w.pierce || 1) + this.pierceBonus, hits: null, age: 0,
+          boom: this.syn.hunter ? 56 : 0 });
       }
     }
     _sfx(w.sfx);
@@ -464,7 +583,7 @@ class Game {
   // rocket hit: area damage around the impact
   explode(b, onBoss = false, direct = null) {
     const w = WEAPONS[b.w];
-    this.splashAt(b.x, b.y, b.dmg * 0.7, w.splash, direct);
+    this.splashAt(b.x, b.y, b.dmg * 0.7, b.boom || w.splash, direct);
     this.burst(b.x, b.y, '#ff7a30', 8, 200, 4); this.burst(b.x, b.y, '#fff2a0', 3, 120, 3);
     this.decal(b.x, b.y, '#40200a', 18);
     this.shake = Math.min(6, this.shake + 0.5);
@@ -484,7 +603,7 @@ class Game {
   }
   updatePerks(dt) {
     const m = this.perks.medic || 0;
-    if (m) { this.medicT -= dt; if (this.medicT <= 0) { this.medicT = 3 / m; const k = Math.max(1, Math.round(this.N * 0.02));
+    if (m) { this.medicT -= dt; if (this.medicT <= 0) { this.medicT = 3 / m / (this.syn.life && this.shield > 0 ? 2 : 1); const k = Math.max(1, Math.round(this.N * 0.02));
       this.N = Math.min(MAX_SQUAD, this.N + k); this.flyer('join', this.sx, SQUAD_Y); } }
     const a = this.perks.aegis || 0;
     if (a) { this.aegisT -= dt; if (this.aegisT <= 0) { this.aegisT = 12 / a; this.shield = Math.max(this.shield, 2.5); } }
@@ -504,7 +623,15 @@ class Game {
   }
 
   killEnemy(e, credit) {
+    if (e.dead) return;
     e.dead = true;
+    if (credit && e.elite) this.eliteDown(e);
+    if (credit && this.syn.chain && !this._chain) {
+      this._chain = true;
+      this.splashAt(e.x, e.y, Math.max(e.max * 0.5, 4 * this.L.hpMult), 64, e);
+      this._chain = false;
+      this.burst(e.x, e.y, '#ffb040', 5, 160, 4);
+    }
     if (credit) { this.kills++; this.credits += Math.round(e.def.credit * this.creditMult * (this.mod && this.mod.id === 'surge' ? 2 : 1)); }
     if (credit && e.def.splits && this.state === 'play') {
       for (let i = 0; i < e.def.splits; i++) this.addEnemy('skitter', e.x + (i - 1) * 22, e.y + rand(-6, 6));
@@ -555,7 +682,7 @@ class Game {
       for (const p of this.pods) {
         if (p.hp > 0 && Math.abs(b.x - p.x) < p.r && Math.abs(b.y - p.y) < p.r) {
           p.hp -= b.dmg; p.flash = 0.06;
-          if (bw.splash) this.explode(b);
+          if (bw.splash || b.boom) this.explode(b);
           if (p.hp <= 0) this.breakPod(p);
           alive = false; break;
         }
@@ -567,7 +694,7 @@ class Game {
           const wp = this.weakPoint(boss);
           if (wp && (b.x - wp.x) ** 2 + (b.y - wp.y) ** 2 < wp.r * wp.r) { this.hitBoss(b.dmg * 3, true); this.burst(b.x, b.y, '#ffe080', 2, 140, 3); }
           else this.hitBoss(b.dmg);
-          if (bw.splash) this.explode(b, true);
+          if (bw.splash || b.boom) this.explode(b, true);
           this.burst(b.x, b.y, WEAPONS[b.w].color, 1, 80, 2);
           continue;
         }
@@ -580,8 +707,8 @@ class Game {
           if (ddx * ddx + ddy * ddy < e.r * e.r) {
             if (b.hits && b.hits.includes(e.id)) continue;
             this.damageEnemy(e, b.dmg, b);
-            if (bw.splash) { this.explode(b, false, e); alive = false; break; }
-            if (this.perks.shrapnel) this.splash(e, b.dmg * 0.3 * this.perks.shrapnel, 46);
+            if (bw.splash || b.boom) { this.explode(b, false, e); alive = false; break; }
+            if (this.perks.shrapnel) this.splash(e, b.dmg * (this.syn.frag ? 0.5 : 0.3) * this.perks.shrapnel, this.syn.frag ? 74 : 46);
             this.burst(b.x, b.y, WEAPONS[b.w].color, 1, 60, 2);
             b.pierce--;
             if (b.pierce <= 0) { alive = false; break; }
@@ -619,9 +746,14 @@ class Game {
     for (const e of this.enemies) {
       e.t += dt; e.flash = Math.max(0, e.flash - dt);
       if (e.dmgAcc) { e.dmgT = (e.dmgT || 0) - dt; if (e.dmgT <= 0) { this.dmgNumber(e.x + rand(-10, 10), e.y - e.r, e.dmgAcc); e.dmgAcc = 0; e.dmgT = 0.22; } }
-      e.y += (this.scroll + e.def.speed) * dt;
-      if (e.def.homing && e.y > 200 && e.y < SQUAD_Y) e.x += clamp(this.sx - e.x, -1, 1) * e.def.homing * dt;
-      if (e.def.zigzag) e.x = clamp(e.x + Math.cos(e.t * 4.5 + e.id) * e.def.zigzag * dt, 20, W - 20);
+      if (e.elite === 'regen' && e.hp < e.max) e.hp = Math.min(e.max, e.hp + e.max * 0.06 * dt);
+      if (this.emp > 0) { e.y += this.scroll * dt; e.shootT = Math.max(e.shootT, 0.5); }   // EMP: frozen in place
+      else {
+        const k = e.spdK || 1;
+        e.y += (this.scroll + e.def.speed * k) * dt;
+        if (e.def.homing && e.y > 200 && e.y < SQUAD_Y) e.x += clamp(this.sx - e.x, -1, 1) * e.def.homing * k * dt;
+        if (e.def.zigzag) e.x = clamp(e.x + Math.cos(e.t * 4.5 + e.id) * e.def.zigzag * dt, 20, W - 20);
+      }
       if (e.shMax) { e.shT -= dt; e.shHit = Math.max(0, (e.shHit || 0) - dt); if (e.shT <= 0) e.sh = Math.min(e.shMax, e.sh + e.shMax * 0.4 * dt); }
       if (e.def.shoots) {
         e.shootT -= dt;
@@ -635,7 +767,7 @@ class Game {
       const ddx = e.x - this.sx, ddy = e.y - SQUAD_Y, rr = R * 0.9 + e.r * 0.6;
       if (ddx * ddx + ddy * ddy < rr * rr) {
         this.killEnemy(e, false);
-        this.lose(Math.round(e.def.loss * (1 + this.L.sector * 0.45)), e.x, e.y);
+        this.lose(Math.round(e.def.loss * (1 + this.L.sector * 0.45) * (e.elite ? 3 : 1)), e.x, e.y);
       } else if (e.y > H + 60) e.dead = true;
     }
     this.enemies = this.enemies.filter(e => !e.dead);
@@ -677,6 +809,7 @@ class Game {
         for (let i = 0; i < 4; i++) this.burst(g.x0 + (g.x1 - g.x0) * (i + 0.5) / 4, row.y, c, 6, 220, 4);
         this.ring(gx, row.y, c, (g.x1 - g.x0) * 0.7, 0.35, 5);
         this.takeGate(g);
+        if (this.syn.siphon) this.buffs.od = Math.max(this.buffs.od || 0, 4);
       }
     }
     this.rows = this.rows.filter(r => r.y < H + 80);
@@ -990,6 +1123,7 @@ class Game {
     if (this.pods.some(p => p.y > 40)) this.showHint('pod', 'BREAK THE POD FOR A BETTER WEAPON');
     if (row && row.gates.some(g => g.op === 'mystery')) this.showHint('mystery', 'SHOOT THE ? GATE TO SCAN WHAT IT HIDES');
     if (row && row.y > 80 && row.gates.some(g => TIERED[g.op])) this.showHint('rank', 'SHOOT A POWER GATE TO RANK IT UP');
+    if (this.abCharge >= 1 && this.time > 8) this.showHint('ability', 'ABILITY READY! TAP THE BUTTON (OR SPACE)');
     if (this.enemies.some(e => e.kind === 'spitter' && e.y > 60)) this.showHint('spit', 'DODGE THE GREEN SPIT');
   }
   updateFlyers(dt) {
@@ -1080,12 +1214,35 @@ class Game {
     for (const row of this.rows) this.drawRow(ctx, A, row);
     for (const p of this.pods) this.drawPod(ctx, A, p);
     if (this.boss) this.drawBoss(ctx, A);
+    for (const g of this.grenades) {         // frag barrage target markers
+      const k = Math.max(0, Math.min(1, g.t / 0.4));
+      ctx.strokeStyle = `rgba(255,154,64,${0.9 - k * 0.5})`; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.ellipse(g.x, g.y, 20 + k * 60, (20 + k * 60) * 0.8, 0, 0, Math.PI * 2); ctx.stroke();
+    }
+    if (this.overT > 0) {                    // overcharge aura around the squad
+      ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = Math.min(1, this.overT) * (0.35 + 0.15 * Math.sin(this.anim * 14));
+      ctx.drawImage(A.glow('#ff6a3a'), this.sx - this.R - 50, SQUAD_Y - this.R - 60, this.R * 2 + 100, this.R * 2 + 90);
+      ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    }
     for (const e of this.enemies) {
       const f = Math.floor(e.t * (e.def.speed > 80 ? 10 : 5)) % e.def.frames;
-      const key = e.def.sprite + '_' + f, s = e.def.size;
+      const key = e.def.sprite + '_' + f, s = e.def.size * (e.sc || 1);
+      if (e.elite) {
+        const T = ELITE_TRAITS[e.elite];
+        ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.45 + 0.2 * Math.sin(this.anim * 6 + e.id);
+        ctx.drawImage(A.glow(T.color), e.x - s * 0.85, e.y - s * 0.85, s * 1.7, s * 1.7);
+        ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+      }
       ctx.drawImage(A.img[key], e.x - s / 2, e.y - s / 2, s, s);
       if (e.flash > 0) { ctx.globalAlpha = 0.6; ctx.drawImage(A.flash[key], e.x - s / 2, e.y - s / 2, s, s); ctx.globalAlpha = 1; }
-      if (e.max > 30 && e.hp < e.max) this.drawBar(ctx, e.x - 18, e.y - s / 2 - 2, 36, 4, e.hp / e.max, '#ff5050');
+      if (this.emp > 0) { ctx.globalAlpha = 0.25 + 0.2 * Math.sin(this.anim * 30 + e.id); ctx.drawImage(A.flash[key], e.x - s / 2, e.y - s / 2, s, s); ctx.globalAlpha = 1; }
+      if (e.elite) {
+        const T = ELITE_TRAITS[e.elite];
+        this.drawBar(ctx, e.x - 26, e.y - s / 2 - 4, 52, 5, e.hp / e.max, T.color);
+        ctx.font = "900 11px Bahnschrift, 'Segoe UI', Arial, sans-serif"; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.8)'; ctx.strokeText('ELITE ' + T.name, e.x, e.y - s / 2 - 14);
+        ctx.fillStyle = T.color; ctx.fillText('ELITE ' + T.name, e.x, e.y - s / 2 - 14);
+      } else if (e.max > 30 && e.hp < e.max) this.drawBar(ctx, e.x - 18, e.y - s / 2 - 2, 36, 4, e.hp / e.max, '#ff5050');
       if (e.sh > 0) {
         const k = e.sh / e.shMax;
         ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.25 + 0.35 * k + (e.shHit > 0 ? 0.3 : 0);

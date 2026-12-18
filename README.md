@@ -59,6 +59,14 @@ The site is static. Publish **only** `index.html`, `manifest.webmanifest`, `sw.j
 - **Run perks**: a Supply Drop mid-level (right before the boss on boss levels) offers 1 of 3 perks — Rapid Fire,
   Heavy Rounds, Piercing, Field Medic, Gun Drones, Aegis, Gate Hack, Shrapnel. Gold **perk gates** offer a perk
   instead of troopers. Perks stack and last for the level.
+- **Synergies**: owning both perks of a pair unlocks a bonus for the level — Frag Storm (Shrapnel + Piercing),
+  Hunter Drones (Gun Drones + Rapid Fire), Lifeline (Field Medic + Aegis), Siphon (Gate Hack + Heavy Rounds),
+  Chain Reaction (Shrapnel + Heavy Rounds). Supply-drop cards flag a perk that would complete one.
+- **Squad ability** (button bottom-right, or Space / E): each class has one, recharging over time and faster with
+  elite kills — Frag Barrage (Rifle), Overcharge (Assault), Triage (Medic), EMP Pulse (Engineers: freezes enemies
+  and charges gates), Bulwark (Vanguard).
+- **Elite enemies** (from level 3): a glowing champion with a trait — Swift, Regen, Splitter or Warded — and 7×
+  health. Killing one gives troopers, credits and ability charge (sometimes a perk); letting it through costs 3×.
 - **Moving gates** (from level 4): the two sides swap every second or two — watch the timer bar.
 - **Special gates** — every gate row is a real choice between different kinds of reward:
   - **WEAPON UP** jumps to the next weapon.
@@ -76,7 +84,7 @@ The site is static. Publish **only** `index.html`, `manifest.webmanifest`, `sw.j
   - **Upgrade tree**: Basic Training (Recruits, Firepower, Cadence), Field Tech after Sector I (Gate Hacker,
     Drop Barrier, Arsenal), Advanced Tech after Sector III (Boss Optics, Salvage Crews, Veterans, Supply Lines).
   - **Squad classes**: Rifle Squad, Assault Squad, Medic Corps, Engineers, Vanguard — bought with credits,
-    each with its own stat changes and starting perks.
+    each with its own stat changes, starting perks and squad ability.
   - **Skins**: six armour paints for the troopers, unlocked by total stars.
   - Up to 3 stars per level, based on survivors (the targets show at level start and in the top-right of the HUD).
 

@@ -155,6 +155,7 @@ window.addEventListener('keydown', e => {
   if ((e.key === 'Escape' || e.key === 'p' || e.key === 'P') && app.screen === 'play' && app.game && app.game.state === 'play') app.paused = !app.paused;
   if ((e.key === 'Enter' || e.key === ' ') && app.screen === 'title') go('map');
   if (e.key === 'm' || e.key === 'M') toggleMute();
+  if ((e.key === ' ' || e.key === 'e' || e.key === 'E') && app.screen === 'play' && app.game && !app.paused) app.game.useAbility();
   const g = app.game;
   if (app.screen === 'play' && g && g.choice && !app.paused && g.choice.t > 0.35 && '123'.includes(e.key)) g.pick(+e.key - 1);
 });
@@ -524,7 +525,8 @@ function drawSquadTab() {
     text(c.name.toUpperCase(), 128, y + 30, 22, owned ? c.color : '#aab', 'left', 900);
     const lines = wrapLines(c.desc, owned && !active ? W - 290 : active ? W - 180 : W - 290, 15);
     lines.forEach((ln, k) => text(ln, 128, y + 60 + k * 19, 15, '#cfe4f4', 'left', 600));
-    if (c.perks.length) text('Perks: ' + c.perks.map(p => PERKS[p].name).join(', '), 128, y + 106, 13, '#8ab', 'left', 600);
+    const AB = ABILITIES[c.ability];
+    if (AB) text('\u26A1 ' + AB.name + ': ' + AB.desc, 128, y + 106, 12, AB.color, 'left', 800);
     if (active) text('\u2714 DEPLOYED', W - 34, y + 34, 15, c.color, 'right', 900);
     else if (owned) button('SELECT', W - 150, y + 56, 116, 48, () => { save.squad = c.id; persist(); }, { size: 17, color: c.color });
     else button(String(c.cost), W - 150, y + 56, 116, 48, () => {
@@ -575,12 +577,25 @@ function drawHud(g) {
   if (B.od > 0) chips.push(['OVERDRIVE ' + Math.ceil(B.od) + 's', '#ff70b0']);
   if (B.elite) chips.push(['ELITE' + (B.elite > 1 ? ' ×' + B.elite : ''), '#ffb040']);
   if (B.bounty) chips.push(['BOUNTY' + (B.bounty > 1 ? ' ×' + B.bounty : ''), '#80ff80']);
+  if (g.overT > 0) chips.push(['OVERCHARGE ' + Math.ceil(g.overT) + 's', '#ff6a3a']);
+  if (g.emp > 0) chips.push(['EMP ' + Math.ceil(g.emp) + 's', '#ffd23a']);
   for (const [label, c] of chips) {
     ctx.font = `800 11px ${FONT}`; const tw = ctx.measureText(label).width + 14;
     ctx.fillStyle = 'rgba(26,8,20,0.85)'; ctx.strokeStyle = c; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.roundRect(px, 64, tw, 18, 9); ctx.fill(); ctx.stroke();
     text(label, px + tw / 2, 73.5, 11, c, 'center', 800, false);
     px += tw + 5;
+  }
+  // active synergies: gold chips on a second row
+  let sx = 18;
+  for (const S of SYNERGIES) {
+    if (!g.syn[S.id]) continue;
+    const label = '\u26A1 ' + S.name;
+    ctx.font = `800 11px ${FONT}`; const tw = ctx.measureText(label).width + 14;
+    ctx.fillStyle = 'rgba(30,24,6,0.85)'; ctx.strokeStyle = '#ffd23a'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(sx, 88, tw, 18, 9); ctx.fill(); ctx.stroke();
+    text(label, sx + tw / 2, 97.5, 11, '#ffe680', 'center', 800, false);
+    sx += tw + 5;
   }
   const bx = 120, bw = W - 240;
   if (g.boss && !g.boss.dead) {
@@ -610,7 +625,8 @@ function drawHud(g) {
   panel(12, H - 62, 196, 50, w.color, 0.7);
   ctx.drawImage(Assets.img['icon_' + w.id], 14, H - 68, 60, 60);
   text(w.name.toUpperCase(), 78, H - 37, 15, w.color, 'left', 800);
-  if (g.shield > 0) text(`SHIELD ${g.shield.toFixed(1)}s`, W - 18, H - 37, 16, '#9ff', 'right');
+  if (g.shield > 0) text(`SHIELD ${g.shield.toFixed(1)}s`, W - 118, H - 37, 16, '#9ff', 'right');
+  abilityButton(g);
   // banner
   if (g.banner) {
     const b = g.banner, k = b.t / b.max, a = Math.min(1, (1 - k) * 6, k * 4);
@@ -625,6 +641,26 @@ function drawHud(g) {
     }
     ctx.globalAlpha = 1;
   }
+}
+
+// class ability: round button, bottom right; fills as it recharges
+function abilityButton(g) {
+  const A = ABILITIES[g.ab], cx = W - 62, cy = H - 70, r = 44, ready = g.abCharge >= 1;
+  if (ready) {
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.45 + 0.25 * Math.sin(app.t * 6);
+    ctx.drawImage(Assets.glow(A.color), cx - r * 1.8, cy - r * 1.8, r * 3.6, r * 3.6);
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  }
+  ctx.fillStyle = ready ? 'rgba(30,20,10,0.92)' : 'rgba(8,14,26,0.85)';
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.15)'; ctx.lineWidth = 6; ctx.stroke();
+  ctx.strokeStyle = A.color; ctx.lineWidth = 6; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * g.abCharge); ctx.stroke(); ctx.lineCap = 'butt';
+  const words = A.name.split(' ');
+  if (words.length > 1) { text(words[0], cx, cy - 8, 13, ready ? '#fff' : '#9ab', 'center', 900); text(words[1], cx, cy + 8, 13, ready ? '#fff' : '#9ab', 'center', 900); }
+  else text(A.name, cx, cy, 13, ready ? '#fff' : '#9ab', 'center', 900);
+  if (ready) text('READY', cx, cy - r - 12, 12, A.color, 'center', 900);
+  app.buttons.push({ label: 'ability', x: cx - r - 6, y: cy - r - 6, w: r * 2 + 12, h: r * 2 + 12, on: () => g.useAbility(), sound: null });
 }
 
 // mid-level supply drop: pick one of three run perks
@@ -644,6 +680,8 @@ function drawChoice(g) {
     text(P.name, 160, y + lift + 44, 24, P.color, 'left', 900);
     text(P.desc, 160, y + lift + 76, 16, '#cfe4f4', 'left', 600);
     if (have) text('OWNED \u00D7' + have, W - 70, y + lift + 24, 12, '#ffd23a', 'right', 800);
+    const S = g.synergyFor(id);
+    if (S) text('\u26A1 COMPLETES SYNERGY: ' + S.name, 160, y + lift + 102, 13, '#ffe680', 'left', 900);
     if (c.t > 0.35) app.buttons.push({ label: 'perk' + i, x: 50, y: y, w: W - 100, h: 120, on: () => g.pick(i), sound: 'click' });
   });
   ctx.globalAlpha = 1;
